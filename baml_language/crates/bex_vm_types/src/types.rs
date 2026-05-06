@@ -1097,6 +1097,15 @@ pub struct UnscheduledFuture {
 pub struct FutureId {
     id: usize,
 }
+
+impl std::fmt::Display for FutureId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Render as a bare number so error messages read as
+        // "Future with ID 42 not found" instead of "FutureId { id: 42 }".
+        self.id.fmt(f)
+    }
+}
+
 impl FutureId {
     /// Construct a [`FutureId`] from a raw `usize`.
     ///

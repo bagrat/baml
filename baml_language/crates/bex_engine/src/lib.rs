@@ -155,7 +155,7 @@ pub enum EngineError {
     #[error("Function call with ID {call_id} not found")]
     FunctionCallNotFound { call_id: CallId },
 
-    #[error("Future with ID {future_id:?} not found")]
+    #[error("Future with ID {future_id} not found")]
     FutureNotFound { future_id: FutureId },
 
     #[error("Function not found: {name}")]
@@ -163,9 +163,6 @@ pub enum EngineError {
 
     #[error("{0}")]
     ExternalOpFailed(#[from] OpError),
-
-    #[error("Future channel closed unexpectedly")]
-    FutureChannelClosed,
 
     #[error("VM internal error: {0}")]
     VmInternalError(bex_vm::errors::VmInternalError),
@@ -256,7 +253,11 @@ pub fn is_cancelled_engine_error(err: &EngineError) -> bool {
 /// fail-fast and post-completion "cancel wins" race). Mirrors the shape of a
 /// `baml.panics.Cancelled` instance produced by the VM's `Await` opcode so
 /// host bridges can detect both cases by inspecting `class_name`.
-fn cancelled_unhandled_throw() -> EngineError {
+///
+/// Exposed publicly so bridges and other layers that need to surface a
+/// cancellation outside the engine's normal control flow can produce one
+/// in the canonical shape rather than rolling their own.
+pub fn cancelled_unhandled_throw() -> EngineError {
     let mut fields = indexmap::IndexMap::new();
     fields.insert(
         "message".to_string(),

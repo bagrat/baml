@@ -122,12 +122,23 @@ impl FutureManagerGuard<'_> {
     }
     pub fn fulfill_future(&mut self, id: FutureId, value: Value) -> Result<(), EngineError> {
         self.complete_pending(id, |fut| {
-            // SAFETY: complete_pending guarantees we hold the future_permit
+            // SAFETY: complete_pending guarantees we hold the `future_permit`
             // (single-writer invariant) and that `fut` is currently Pending.
             unsafe { fut.set_ready(value) };
         })?;
         Ok(())
     }
+    /// Transition a future to `Future::Error(value)` with the given BAML
+    /// error/panic value.
+    ///
+    /// **Currently unused by the engine in production.** All sys-op errors
+    /// route through [`Self::internal_error_future`] (which preserves the
+    /// original `EngineError` for surfacing). This API is reserved for a
+    /// future capability where user-callable async functions can throw
+    /// BAML values that the VM's `Await` opcode would re-throw via
+    /// [`bex_vm_types::FutureRead::Error`]. The plumbing is kept in place
+    /// (write here → variant in the heap object → throw in `Await`) so
+    /// that wiring it up later is a one-call-site change.
     pub fn err_future(&mut self, id: FutureId, err: Value) -> Result<(), EngineError> {
         self.complete_pending(id, |fut| {
             // SAFETY: see `fulfill_future`.
@@ -165,7 +176,7 @@ impl FutureManagerGuard<'_> {
             .active_futures
             .get(&id)
             .ok_or(EngineError::FutureNotFound { future_id: id })?;
-        // SAFETY: the `FutureManagerGuard` holds the future_permit Mutex,
+        // SAFETY: the `FutureManagerGuard` holds the `future_permit` Mutex,
         // so we are the unique caller; the heap object is alive because
         // the entry roots it via `RootHaver::collect_roots`.
         let fut = unsafe { entry.future_ref() }?;
@@ -187,7 +198,7 @@ impl FutureManagerGuard<'_> {
                 ),
             });
         }
-        // SAFETY: single-writer via future_permit Mutex.
+        // SAFETY: single-writer via `future_permit` Mutex.
         unsafe { fut.set_internal_error() };
         let set = entry.ready.set(Err(err));
         debug_assert!(
@@ -238,7 +249,7 @@ impl FutureManagerGuard<'_> {
                 .active_futures
                 .get(&id)
                 .ok_or(EngineError::FutureNotFound { future_id: id })?;
-            // SAFETY: the `FutureManagerGuard` holds the future_permit Mutex.
+            // SAFETY: the `FutureManagerGuard` holds the `future_permit` Mutex.
             let fut = unsafe { entry_ref.future_ref() }?;
             let observed = FutureType::of(fut);
             debug_assert!(
@@ -257,14 +268,14 @@ impl FutureManagerGuard<'_> {
             }
         }
         // Phase 2: state is Pending. Remove the entry and apply the
-        // transition under the future_permit Mutex (single-writer).
+        // transition under the `future_permit` Mutex (single-writer).
         let entry = self
             .inner
             .active_futures
             .remove(&id)
-            .expect("entry was present in phase 1 and we hold the future_permit");
+            .expect("entry was present in phase 1 and we hold the `future_permit`");
         // SAFETY: the entry is still rooting the heap object via local
-        // ownership; the future_permit Mutex enforces single-writer.
+        // ownership; the `future_permit` Mutex enforces single-writer.
         let fut = unsafe { entry.future_ref() }?;
         transition(fut);
         let set = entry.ready.set(Ok(()));
@@ -305,6 +316,10 @@ impl FutureManagerGuard<'_> {
         let waiter = match self.inner.active_futures.get(&id) {
             Some(future) => Some(Arc::clone(&future.ready)),
             None => {
+                // Relaxed is fine: ordering with respect to the
+                // `active_futures` HashMap is provided by the
+                // SharedHeapPermit Mutex that this guard holds. We just
+                // need the latest issued counter to bounds-check the id.
                 let next = self
                     .inner
                     .next_future_id
@@ -392,7 +407,7 @@ struct FutureState {
     /// - `Ok(())` means there is a BAML value ready on the heap
     /// - `Err(err)` means it's `InternalError` and `err` is the error value
     ready: Arc<tokio::sync::SetOnce<Result<(), EngineError>>>,
-    pub cancel: CancellationToken,
+    cancel: CancellationToken,
 }
 impl FutureState {
     /// Returns an immutable reference to the heap-allocated `Future`.
@@ -402,13 +417,13 @@ impl FutureState {
     /// terminal-state writes go through the `set_*` methods that take
     /// `&self`. This lets the spawned async task and the VM read/write
     /// the same heap object concurrently without a data race, as long as
-    /// the writer holds the future_permit Mutex (single-writer invariant).
+    /// the writer holds the `future_permit` Mutex (single-writer invariant).
     ///
     /// # Safety
-    /// Caller must hold the future_permit (i.e., a [`FutureManagerGuard`])
+    /// Caller must hold the `future_permit` (i.e., a [`FutureManagerGuard`])
     /// for the duration of any subsequent access to the returned reference.
     unsafe fn future_ref(&self) -> Result<&bex_vm_types::Future, EngineError> {
-        // SAFETY: caller holds the future_permit; heap object is alive.
+        // SAFETY: caller holds the `future_permit`; heap object is alive.
         let obj = unsafe { self.future.get() };
         match obj {
             Object::Future(fut) => Ok(fut),
@@ -587,11 +602,11 @@ mod tests {
     async fn future_ready_for_never_issued_id_errors() {
         let mgr = make_manager().await;
         let guard = mgr.acquire().await;
-        // No futures have been issued; any non-zero id is bogus. The contract
-        // on `from_usize` is "no two live ids collide" — for this test we
-        // construct one that is plainly out of range, which is safe since no
-        // other id exists for it to collide with.
-        let bogus = FutureId::from_usize(99);
+        // No futures have been issued; any id beyond `next_future_id` is
+        // bogus. `usize::MAX` is unambiguously out of range regardless of
+        // how many futures the test setup happens to issue, so the assertion
+        // doesn't get brittle if the manager initializes its counter.
+        let bogus = FutureId::from_usize(usize::MAX);
         let result = guard.future_ready(bogus);
         assert!(matches!(result, Err(EngineError::FutureNotFound { .. })));
     }
