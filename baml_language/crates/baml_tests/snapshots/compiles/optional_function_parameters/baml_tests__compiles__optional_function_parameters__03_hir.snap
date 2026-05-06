@@ -1,0 +1,20 @@
+---
+source: crates/baml_tests/src/generated_tests.rs
+---
+=== HIR2 ===
+class user.SearchService {
+  base: string
+}
+type user.Searcher = (query: string, max_results: int) -> int
+function user.Run(self: ?, query: string, limit: int) -> int  [expr] {
+  {  } Search(query, limit, self.base)
+}
+function user.Search(query: string, max_results: int, filter: string) -> int  [expr] {
+  {  } max_results
+}
+function user.UseMixedArgs() -> int  [expr] {
+  {  } Search("dogs", 3, "all")
+}
+function user.UseNamedDefaults() -> int  [expr] {
+  {  } Search("cats", 5, "recent")
+}

@@ -152,17 +152,19 @@ fn collect_from_expr<C: ThrowsAnalysisContext>(
         }
         Expr::Call { callee, args } => {
             collect_from_expr(context, *callee, body, out);
+            let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
             for arg in args {
-                collect_from_expr(context, *arg, body, out);
+                collect_from_expr(context, arg.expr, body, out);
             }
-            collect_callee_escaping_throws(context, *callee, args, body, false, out);
+            collect_callee_escaping_throws(context, *callee, &arg_exprs, body, false, out);
         }
         Expr::OptionalCall { callee, args } => {
             collect_from_expr(context, *callee, body, out);
+            let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
             for arg in args {
-                collect_from_expr(context, *arg, body, out);
+                collect_from_expr(context, arg.expr, body, out);
             }
-            collect_callee_escaping_throws(context, *callee, args, body, true, out);
+            collect_callee_escaping_throws(context, *callee, &arg_exprs, body, true, out);
         }
         Expr::Catch { base, clauses } => {
             if let Some(residual) = context.catch_residual_throws(expr_id) {

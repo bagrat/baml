@@ -785,7 +785,7 @@ fn render_expr_compact_ast(body: &ast::ExprBody, id: ast::ExprId) -> String {
             let callee_str = render_expr_compact_ast(body, *callee);
             let args_str: Vec<_> = args
                 .iter()
-                .map(|a| render_expr_compact_ast(body, *a))
+                .map(|a| render_expr_compact_ast(body, a.expr))
                 .collect();
             format!("{}({})", callee_str, args_str.join(", "))
         }
@@ -793,7 +793,7 @@ fn render_expr_compact_ast(body: &ast::ExprBody, id: ast::ExprId) -> String {
             let callee_str = render_expr_compact_ast(body, *callee);
             let args_str: Vec<_> = args
                 .iter()
-                .map(|a| render_expr_compact_ast(body, *a))
+                .map(|a| render_expr_compact_ast(body, a.expr))
                 .collect();
             format!("{}?.({})", callee_str, args_str.join(", "))
         }

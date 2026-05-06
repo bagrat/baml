@@ -1,0 +1,33 @@
+---
+source: crates/baml_tests/src/generated_tests.rs
+---
+=== COMPILER2 DIAGNOSTICS ===
+  [hir] Error: parameter defaults are not supported in Greeting
+   ╭─[ unsupported_contexts.baml:1:41 ]
+   │
+ 1 │ template_string Greeting(name: string = "world") #"hello {{ name }}"#
+   │                                         ───┬───  
+   │                                            ╰───── default value is not allowed here
+   │ 
+   │ Note: Error code: E0010
+───╯
+
+  [hir] Error: parameter defaults are not supported in `self`
+   ╭─[ unsupported_contexts.baml:6:27 ]
+   │
+ 6 │   function Current(self = null) -> int {
+   │                           ──┬─  
+   │                             ╰─── default value is not allowed here
+   │ 
+   │ Note: Error code: E0010
+───╯
+
+  [hir] Error: parameter defaults are not supported in lambda parameters
+    ╭─[ unsupported_contexts.baml:12:21 ]
+    │
+ 12 │   let f = (x: int = 1) -> int { x }
+    │                     ┬  
+    │                     ╰── default value is not allowed here
+    │ 
+    │ Note: Error code: E0010
+────╯

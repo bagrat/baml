@@ -777,9 +777,10 @@ impl<'db> TypeInferenceBuilder<'db> {
                 Expr::OptionalCall { callee, args } => (*callee, args.as_slice(), true),
                 _ => continue,
             };
+            let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
 
             let Some(call_throws) =
-                self.instantiated_callee_throws(callee_expr_id, args, unwrap_optional_callee)
+                self.instantiated_callee_throws(callee_expr_id, &arg_exprs, unwrap_optional_callee)
             else {
                 continue;
             };
@@ -816,7 +817,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     let Some(callback_name) = param_name.clone() else {
                         continue;
                     };
-                    let callback_value_expr = args.get(index).copied();
+                    let callback_value_expr = arg_exprs.get(index).copied();
                     higher_order_matches.push(CallbackThrowProvenance {
                         callback_name,
                         forwarding_call_expr: expr_id,
@@ -1912,6 +1913,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             // Call expressions: generic type inference + argument checking.
             Expr::Call { callee, args } => {
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
                 if matches!(&body.exprs[*callee], Expr::OptionalMemberAccess { .. })
                     && self.in_optional_chain > 0
                 {
@@ -1920,7 +1922,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         OptionalCallContext {
                             call: CallContext {
                                 expr_id,
-                                args,
+                                args: &arg_exprs,
                                 body,
                                 expected,
                             },
@@ -1934,7 +1936,8 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // Container mutation fast path (e.g. x.push(val) on EvolvingList).
                 // Matches MemberAccess and 2-segment Path (multi-segment paths).
                 if Self::is_method_like_callee(&body.exprs[*callee])
-                    && let Some(result_ty) = self.try_container_method_call(*callee, args, body)
+                    && let Some(result_ty) =
+                        self.try_container_method_call(*callee, &arg_exprs, body)
                 {
                     self.report_result_type_mismatch(expr_id, &result_ty, expected);
                     self.record_expr_type(expr_id, result_ty.clone());
@@ -1960,7 +1963,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 let checked = self.check_call_inner(CallCheckRequest {
                     context: CallContext {
                         expr_id,
-                        args,
+                        args: &arg_exprs,
                         body,
                         expected,
                     },
@@ -1977,6 +1980,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 checked.result
             }
             Expr::OptionalCall { callee, args } => {
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
                 let is_method_call = matches!(
                     &body.exprs[*callee],
                     Expr::MemberAccess { .. } | Expr::OptionalMemberAccess { .. }
@@ -2001,7 +2005,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     OptionalCallContext {
                         call: CallContext {
                             expr_id,
-                            args,
+                            args: &arg_exprs,
                             body,
                             expected,
                         },
@@ -3564,13 +3568,14 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             Expr::Call { callee, args } => {
                 self.collect_throw_facts_from_expr(*callee, body, out);
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
                 for arg in args {
-                    self.collect_throw_facts_from_expr(*arg, body, out);
+                    self.collect_throw_facts_from_expr(arg.expr, body, out);
                 }
                 crate::throws_analysis::collect_callee_escaping_throws(
                     &BuilderThrowsAnalysis { builder: self },
                     *callee,
-                    args,
+                    &arg_exprs,
                     body,
                     false,
                     out,
@@ -3642,13 +3647,14 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             Expr::OptionalCall { callee, args } => {
                 self.collect_throw_facts_from_expr(*callee, body, out);
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
                 for arg in args {
-                    self.collect_throw_facts_from_expr(*arg, body, out);
+                    self.collect_throw_facts_from_expr(arg.expr, body, out);
                 }
                 crate::throws_analysis::collect_callee_escaping_throws(
                     &BuilderThrowsAnalysis { builder: self },
                     *callee,
-                    args,
+                    &arg_exprs,
                     body,
                     true,
                     out,

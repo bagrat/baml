@@ -8,7 +8,7 @@
 use baml_base::{Literal, Name};
 use baml_compiler_syntax::{SyntaxKind, ast as cst};
 
-use crate::ast::{Expr, ExprId};
+use crate::ast::{CallArg, Expr, ExprId};
 
 /// Lower a config item's value to an `Expr`, allocating into the caller's arena.
 ///
@@ -80,7 +80,7 @@ pub(crate) fn lower_config_value(
         let arg = alloc(Expr::Literal(Literal::String(var_name.to_string())));
         return alloc(Expr::Call {
             callee,
-            args: vec![arg],
+            args: vec![CallArg::positional(arg)],
         });
     }
 

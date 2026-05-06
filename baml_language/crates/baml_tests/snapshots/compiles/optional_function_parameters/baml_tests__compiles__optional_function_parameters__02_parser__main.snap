@@ -1,0 +1,204 @@
+---
+source: crates/baml_tests/src/generated_tests.rs
+---
+=== SYNTAX TREE ===
+SOURCE_FILE
+  TYPE_ALIAS_DEF
+    WORD "type"
+    WORD "Searcher"
+    EQUALS "="
+    TYPE_EXPR
+      L_PAREN "("
+      FUNCTION_TYPE_PARAM
+        WORD "query"
+        COLON ":"
+        TYPE_EXPR "string"
+          WORD "string"
+      COMMA ","
+      FUNCTION_TYPE_PARAM
+        WORD "max_results"
+        QUESTION "?"
+        COLON ":"
+        TYPE_EXPR "int"
+          WORD "int"
+      R_PAREN ")"
+      ARROW "->"
+      TYPE_EXPR "int"
+        WORD "int"
+  FUNCTION_DEF
+    KW_FUNCTION "function"
+    WORD "Search"
+    PARAMETER_LIST
+      L_PAREN "("
+      PARAMETER
+        WORD "query"
+        COLON ":"
+        TYPE_EXPR "string"
+          WORD "string"
+      COMMA ","
+      PARAMETER
+        WORD "max_results"
+        COLON ":"
+        TYPE_EXPR "int"
+          WORD "int"
+        EQUALS "="
+        INTEGER_LITERAL "10"
+      COMMA ","
+      PARAMETER
+        WORD "filter"
+        COLON ":"
+        TYPE_EXPR "string"
+          WORD "string"
+        EQUALS "="
+        STRING_LITERAL "none"
+          QUOTE """
+          WORD "none"
+          QUOTE """
+      R_PAREN ")"
+    ARROW "->"
+    TYPE_EXPR "int"
+      WORD "int"
+    EXPR_FUNCTION_BODY
+      BLOCK_EXPR "{
+  max_results
+}"
+        L_BRACE "{"
+        WORD "max_results"
+        R_BRACE "}"
+  FUNCTION_DEF
+    KW_FUNCTION "function"
+    WORD "UseNamedDefaults"
+    PARAMETER_LIST "()"
+      L_PAREN "("
+      R_PAREN ")"
+    ARROW "->"
+    TYPE_EXPR "int"
+      WORD "int"
+    EXPR_FUNCTION_BODY
+      BLOCK_EXPR
+        L_BRACE "{"
+        CALL_EXPR
+          WORD "Search"
+          CALL_ARGS
+            L_PAREN "("
+            CALL_ARG
+              WORD "query"
+              EQUALS "="
+              STRING_LITERAL "cats"
+                QUOTE """
+                WORD "cats"
+                QUOTE """
+            COMMA ","
+            CALL_ARG "max_results = 5"
+              WORD "max_results"
+              EQUALS "="
+              INTEGER_LITERAL "5"
+            COMMA ","
+            CALL_ARG
+              WORD "filter"
+              EQUALS "="
+              STRING_LITERAL "recent"
+                QUOTE """
+                WORD "recent"
+                QUOTE """
+            R_PAREN ")"
+        R_BRACE "}"
+  FUNCTION_DEF
+    KW_FUNCTION "function"
+    WORD "UseMixedArgs"
+    PARAMETER_LIST "()"
+      L_PAREN "("
+      R_PAREN ")"
+    ARROW "->"
+    TYPE_EXPR "int"
+      WORD "int"
+    EXPR_FUNCTION_BODY
+      BLOCK_EXPR
+        L_BRACE "{"
+        CALL_EXPR
+          WORD "Search"
+          CALL_ARGS
+            L_PAREN "("
+            CALL_ARG
+              STRING_LITERAL "dogs"
+                QUOTE """
+                WORD "dogs"
+                QUOTE """
+            COMMA ","
+            CALL_ARG "max_results = 3"
+              WORD "max_results"
+              EQUALS "="
+              INTEGER_LITERAL "3"
+            COMMA ","
+            CALL_ARG
+              WORD "filter"
+              EQUALS "="
+              STRING_LITERAL "all"
+                QUOTE """
+                WORD "all"
+                QUOTE """
+            R_PAREN ")"
+        R_BRACE "}"
+  CLASS_DEF
+    KW_CLASS "class"
+    WORD "SearchService"
+    L_BRACE "{"
+    FIELD
+      WORD "base"
+      TYPE_EXPR "string"
+        WORD "string"
+    FUNCTION_DEF
+      KW_FUNCTION "function"
+      WORD "Run"
+      PARAMETER_LIST
+        L_PAREN "("
+        PARAMETER "self"
+          WORD "self"
+        COMMA ","
+        PARAMETER
+          WORD "query"
+          COLON ":"
+          TYPE_EXPR "string"
+            WORD "string"
+        COMMA ","
+        PARAMETER
+          WORD "limit"
+          COLON ":"
+          TYPE_EXPR "int"
+            WORD "int"
+          EQUALS "="
+          INTEGER_LITERAL "20"
+        R_PAREN ")"
+      ARROW "->"
+      TYPE_EXPR "int"
+        WORD "int"
+      EXPR_FUNCTION_BODY
+        BLOCK_EXPR
+          L_BRACE "{"
+          CALL_EXPR
+            WORD "Search"
+            CALL_ARGS
+              L_PAREN "("
+              CALL_ARG "query = query"
+                WORD "query"
+                EQUALS "="
+                WORD "query"
+              COMMA ","
+              CALL_ARG "max_results = limit"
+                WORD "max_results"
+                EQUALS "="
+                WORD "limit"
+              COMMA ","
+              CALL_ARG
+                WORD "filter"
+                EQUALS "="
+                PATH_EXPR "self.base"
+                  WORD "self"
+                  DOT "."
+                  WORD "base"
+              R_PAREN ")"
+          R_BRACE "}"
+    R_BRACE "}"
+
+=== ERRORS ===
+None

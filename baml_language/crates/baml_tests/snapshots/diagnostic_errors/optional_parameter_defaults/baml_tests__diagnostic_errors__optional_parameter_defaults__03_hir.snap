@@ -1,0 +1,13 @@
+---
+source: crates/baml_tests/src/generated_tests.rs
+---
+=== HIR2 ===
+class user.Counter {
+  value: int
+}
+function user.Current(self: ?) -> int  [expr] {
+  {  } self.value
+}
+function user.LambdaDefault() -> int  [expr] {
+  { let f = (x: int) -> int { {  } x } } f(2)
+}

@@ -2078,14 +2078,26 @@ impl<'a> Parser<'a> {
         // Check if this is `name: type` by looking ahead
         // If we see WORD followed by COLON (skipping trivia), it's a named param
         let is_named = (self.at(TokenKind::Word) || self.at(TokenKind::Client))
-            && self.peek(1).map(|t| t.kind) == Some(TokenKind::Colon);
+            && matches!(
+                (self.peek(1).map(|t| t.kind), self.peek(2).map(|t| t.kind)),
+                (Some(TokenKind::Colon), _) | (Some(TokenKind::Question), Some(TokenKind::Colon))
+            );
 
         if is_named {
             // Named parameter: `name: type`
             self.with_node(SyntaxKind::FUNCTION_TYPE_PARAM, |p| {
                 p.bump(); // name
-                p.bump(); // :
+                p.eat(TokenKind::Question); // optional parameter marker: `name?: T`
+                p.expect(TokenKind::Colon);
                 p.parse_type();
+                if p.eat(TokenKind::Equals) {
+                    let span = p.current().map(|t| t.span).unwrap_or_default();
+                    p.error(
+                        "default expressions are not allowed in function types".to_string(),
+                        span,
+                    );
+                    p.parse_expr();
+                }
             });
             true
         } else {
@@ -2454,7 +2466,11 @@ impl<'a> Parser<'a> {
             // Type annotation - colon is optional per BEP-019
             // 'self' parameter does not have a type annotation
             if is_self {
-                // No type annotation for self
+                // No type annotation for self, but consume an optional default
+                // for recovery so lowering can emit a context-specific diagnostic.
+                if p.eat(TokenKind::Equals) {
+                    p.parse_expr();
+                }
                 return;
             }
 
@@ -2468,6 +2484,10 @@ impl<'a> Parser<'a> {
                 p.parse_type();
             } else {
                 p.error_unexpected_token("type annotation".to_string());
+            }
+
+            if p.eat(TokenKind::Equals) {
+                p.parse_expr();
             }
         });
     }
@@ -2719,6 +2739,10 @@ impl<'a> Parser<'a> {
             // Optional type annotation: "name: type"
             if p.eat(TokenKind::Colon) {
                 p.parse_type();
+            }
+
+            if p.eat(TokenKind::Equals) {
+                p.parse_expr();
             }
         });
     }
@@ -4170,17 +4194,29 @@ impl<'a> Parser<'a> {
             p.expect(TokenKind::LParen);
 
             if !p.at(TokenKind::RParen) {
-                p.parse_expr();
+                p.parse_call_arg();
 
                 while p.eat(TokenKind::Comma) {
                     if p.at(TokenKind::RParen) {
                         break; // Trailing comma
                     }
-                    p.parse_expr();
+                    p.parse_call_arg();
                 }
             }
 
             p.expect(TokenKind::RParen);
+        });
+    }
+
+    fn parse_call_arg(&mut self) {
+        self.with_node(SyntaxKind::CALL_ARG, |p| {
+            if (p.at(TokenKind::Word) || p.at(TokenKind::Client))
+                && p.peek(1).map(|t| t.kind) == Some(TokenKind::Equals)
+            {
+                p.bump();
+                p.expect(TokenKind::Equals);
+            }
+            p.parse_expr();
         });
     }
 
@@ -7432,5 +7468,72 @@ function Demo() -> int {
             )
         });
         assert!(!has_in, "C-style for must not contain KW_IN");
+    }
+
+    #[test]
+    fn function_parameter_defaults_parse() {
+        let source = r#"
+function Search(query: string, max_results: int = 10, filter: string = "none") -> int {
+  1
+}
+"#;
+        let (root, errors) = parse_source(source);
+        assert_no_errors(&errors);
+
+        let params: Vec<_> = root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::PARAMETER)
+            .collect();
+        assert_eq!(params.len(), 3);
+        assert!(
+            params[1].children_with_tokens().any(
+                |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::EQUALS)
+            ),
+            "expected second parameter to preserve default equals token"
+        );
+        assert!(
+            params[2].children_with_tokens().any(
+                |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::EQUALS)
+            ),
+            "expected third parameter to preserve default equals token"
+        );
+    }
+
+    #[test]
+    fn named_call_arguments_parse_as_call_args() {
+        let source = r#"
+function Demo() -> int {
+  Search(query = "cats", max_results = 5)
+}
+"#;
+        let (root, errors) = parse_source(source);
+        assert_no_errors(&errors);
+
+        let call_args: Vec<_> = root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::CALL_ARG)
+            .collect();
+        assert_eq!(call_args.len(), 2);
+        assert!(call_args.iter().all(|arg| arg.children_with_tokens().any(
+            |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::EQUALS)
+        )));
+    }
+
+    #[test]
+    fn function_type_optional_params_parse() {
+        let source = r#"
+type Searcher = (query: string, max_results?: int) -> int
+"#;
+        let (root, errors) = parse_source(source);
+        assert_no_errors(&errors);
+
+        let optional_param = root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::FUNCTION_TYPE_PARAM)
+            .nth(1)
+            .expect("expected second function type parameter");
+        assert!(optional_param.children_with_tokens().any(
+            |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::QUESTION)
+        ));
     }
 }

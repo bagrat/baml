@@ -1745,7 +1745,8 @@ impl LoweringContext<'_> {
             }
 
             AstExpr::Call { callee, args } => {
-                self.lower_call(expr_id, callee, &args, dest);
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
+                self.lower_call(expr_id, callee, &arg_exprs, dest);
             }
 
             AstExpr::Array { elements } => {
@@ -1783,7 +1784,8 @@ impl LoweringContext<'_> {
             }
 
             AstExpr::OptionalCall { callee, args } => {
-                self.lower_optional_call(expr_id, callee, &args, dest);
+                let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
+                self.lower_optional_call(expr_id, callee, &arg_exprs, dest);
             }
 
             AstExpr::Index { base, index } => {

@@ -1071,7 +1071,7 @@ impl Printable for FunctionType {
 /// Exists in [`FunctionType`] but also in [`ParenType`] for some reason.
 #[derive(Debug)]
 pub struct FunctionTypeParam {
-    pub name: Option<(t::Word, Option<t::Colon>)>,
+    pub name: Option<(t::Word, Option<t::Question>, Option<t::Colon>)>,
     pub ty: Type,
 }
 
@@ -1083,11 +1083,15 @@ impl FromCST for FunctionTypeParam {
 
         let name = if let Some(name) = it.next_if_kind(SyntaxKind::WORD) {
             let name = t::Word::new_from_span(name.text_range());
+            let question = it
+                .next_if_kind(SyntaxKind::QUESTION)
+                .map(t::Question::from_cst)
+                .transpose()?;
             let colon = it
                 .next_if_kind(SyntaxKind::COLON)
                 .map(t::Colon::from_cst)
                 .transpose()?;
-            Some((name, colon))
+            Some((name, question, colon))
         } else {
             None
         };
@@ -1102,8 +1106,11 @@ impl FromCST for FunctionTypeParam {
 
 impl Printable for FunctionTypeParam {
     fn print(&self, shape: Shape, printer: &mut Printer) -> PrintInfo {
-        if let Some((name, colon)) = &self.name {
+        if let Some((name, question, colon)) = &self.name {
             printer.print_raw_token(name);
+            if let Some(question) = question {
+                printer.print_raw_token(question);
+            }
             if let Some(colon) = colon {
                 printer.print_raw_token(colon);
             } else {
@@ -1116,7 +1123,7 @@ impl Printable for FunctionTypeParam {
     fn leftmost_token(&self) -> TextRange {
         self.name
             .as_ref()
-            .map_or(self.ty.leftmost_token(), |(name, _)| name.span())
+            .map_or(self.ty.leftmost_token(), |(name, _, _)| name.span())
     }
     fn rightmost_token(&self) -> TextRange {
         self.ty.rightmost_token()

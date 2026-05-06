@@ -15,10 +15,10 @@ use rowan::ast::AstNode;
 use crate::{
     DeclarativeMeta, LoweringDiagnostic,
     ast::{
-        AstSourceMap, BuiltinKind, ConfigItemDef, EnumDef, Expr, ExprBody, ExprId, FieldDef,
-        FunctionBodyDef, FunctionDef, GeneratorDef, Interpolation, Item, LetDef, LetOrigin,
-        LlmBodyDef, Param, RawAttribute, RawAttributeArg, RawPrompt, SpannedTypeExpr,
-        TemplateStringDef, TestDef, TypeAliasDef, VariantDef,
+        AstSourceMap, BuiltinKind, CallArg, ConfigItemDef, EnumDef, Expr, ExprBody, ExprId,
+        FieldDef, FunctionBodyDef, FunctionDef, FunctionDefaults, GeneratorDef, Interpolation,
+        Item, LetDef, LetOrigin, LlmBodyDef, Param, RawAttribute, RawAttributeArg, RawPrompt,
+        SpannedTypeExpr, TemplateStringDef, TestDef, TypeAliasDef, VariantDef,
     },
     companions::expand_companions,
     lower_expr_body, lower_type_expr,
@@ -184,10 +184,10 @@ fn lower_function(node: &SyntaxNode, diags: &mut Vec<LoweringDiagnostic>) -> Opt
 
     let generic_params = extract_generic_params(node);
 
-    let params = func
+    let (params, defaults) = func
         .param_list()
-        .map(|pl| lower_params(&pl, name.as_str(), diags))
-        .unwrap_or_default();
+        .map(|pl| lower_params_with_defaults(&pl, name.as_str(), diags, true))
+        .unwrap_or_else(|| (Vec::new(), FunctionDefaults::empty()));
 
     let return_type = func.return_type().map(|te| {
         let expr = lower_type_expr::lower_type_expr_node(&te);
@@ -249,6 +249,7 @@ fn lower_function(node: &SyntaxNode, diags: &mut Vec<LoweringDiagnostic>) -> Opt
         name,
         generic_params,
         params,
+        defaults,
         return_type,
         throws,
         body,
@@ -295,9 +296,51 @@ pub(crate) fn lower_params(
     function_name: &str,
     diags: &mut Vec<LoweringDiagnostic>,
 ) -> Vec<Param> {
-    pl.params()
-        .filter_map(|p| lower_param(&p, function_name, diags))
-        .collect()
+    lower_params_with_defaults(pl, function_name, diags, false).0
+}
+
+pub(crate) fn lower_params_with_defaults(
+    pl: &ast::ParameterList,
+    function_name: &str,
+    diags: &mut Vec<LoweringDiagnostic>,
+    defaults_allowed: bool,
+) -> (Vec<Param>, FunctionDefaults) {
+    let mut default_nodes = Vec::new();
+    let mut params: Vec<_> = pl
+        .params()
+        .enumerate()
+        .filter_map(|(idx, p)| {
+            let default_expr = p.default_expr_syntax();
+            if let Some(default_expr) = default_expr.clone() {
+                if !defaults_allowed {
+                    diags.push(LoweringDiagnostic::UnsupportedParameterDefault {
+                        context: function_name.to_string(),
+                        span: default_expr.text_range(),
+                    });
+                }
+                default_nodes.push((idx, default_expr));
+            }
+            lower_param(&p, function_name, diags)
+        })
+        .collect();
+
+    let param_names: Vec<Name> = params.iter().map(|p| p.name.clone()).collect();
+    let (defaults, default_ids) =
+        lower_expr_body::lower_default_expr_nodes(&default_nodes, &param_names, diags);
+    for (idx, default_id) in default_ids {
+        if let Some(param) = params.get_mut(idx) {
+            if param.name.as_str() == "self" {
+                let span = defaults.source_map.expr_span(default_id.0);
+                diags.push(LoweringDiagnostic::UnsupportedParameterDefault {
+                    context: "`self`".to_string(),
+                    span,
+                });
+            }
+            param.default = Some(default_id);
+        }
+    }
+
+    (params, defaults)
 }
 
 pub(crate) fn lower_param(
@@ -336,6 +379,7 @@ pub(crate) fn lower_param(
                 span: te_span,
             }
         }),
+        default: None,
         span: param.syntax().text_range(),
         name_span: name_token.text_range(),
     })
@@ -454,7 +498,11 @@ pub fn synthesize_llm_builtin_call(
     };
     let call = alloc(Expr::Call {
         callee,
-        args: vec![client_arg, fn_name_expr, args_map],
+        args: vec![
+            CallArg::positional(client_arg),
+            CallArg::positional(fn_name_expr),
+            CallArg::positional(args_map),
+        ],
     });
 
     let body = ExprBody {
@@ -476,6 +524,7 @@ pub fn synthesize_llm_builtin_call(
         catch_arm_spans: Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     (body, source_map)
@@ -518,7 +567,10 @@ pub(crate) fn synthesize_llm_parse_call(
 
     let call = alloc(Expr::Call {
         callee,
-        args: vec![fn_name_expr, json_expr],
+        args: vec![
+            CallArg::positional(fn_name_expr),
+            CallArg::positional(json_expr),
+        ],
     });
 
     let body = ExprBody {
@@ -540,6 +592,7 @@ pub(crate) fn synthesize_llm_parse_call(
         catch_arm_spans: Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     (body, source_map)
@@ -610,7 +663,10 @@ pub fn synthesize_llm_make_stream_call(
 
     let call = alloc(Expr::Call {
         callee,
-        args: vec![sse_expr, fn_name_expr],
+        args: vec![
+            CallArg::positional(sse_expr),
+            CallArg::positional(fn_name_expr),
+        ],
     });
 
     let body = ExprBody {
@@ -632,6 +688,7 @@ pub fn synthesize_llm_make_stream_call(
         catch_arm_spans: Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     (body, source_map)
@@ -1080,6 +1137,7 @@ fn synthesize_init_test_function(
             },
             span,
         }),
+        default: None,
         span,
         name_span: span,
     };
@@ -1088,6 +1146,7 @@ fn synthesize_init_test_function(
         name: Name::new(&fn_name),
         generic_params: vec![],
         params: vec![registry_param],
+        defaults: FunctionDefaults::empty(),
         return_type: None,
         throws: None,
         body: Some(FunctionBodyDef::Expr(body, source_map)),
@@ -1122,6 +1181,7 @@ fn synthesize_register_call(
                 name: Name::new("<test body>"),
                 generic_params: vec![],
                 params: vec![],
+                defaults: FunctionDefaults::empty(),
                 return_type: Some(SpannedTypeExpr {
                     expr: crate::ast::TypeExpr::Void { attrs: vec![] },
                     span,
@@ -1152,7 +1212,11 @@ fn synthesize_register_call(
             ctx.alloc_expr(
                 Expr::Call {
                     callee: method_call_target,
-                    args: vec![name_arg, lambda_arg, runner_arg],
+                    args: vec![
+                        CallArg::positional(name_arg),
+                        CallArg::positional(lambda_arg),
+                        CallArg::positional(runner_arg),
+                    ],
                 },
                 span,
             )
@@ -1182,6 +1246,7 @@ fn synthesize_register_call(
                     },
                     span,
                 }),
+                default: None,
                 span,
                 name_span: span,
             };
@@ -1190,6 +1255,7 @@ fn synthesize_register_call(
                 name: Name::new("<testset collector>"),
                 generic_params: vec![],
                 params: vec![testset_param],
+                defaults: FunctionDefaults::empty(),
                 return_type: Some(SpannedTypeExpr {
                     expr: crate::ast::TypeExpr::Void { attrs: vec![] },
                     span,
@@ -1221,7 +1287,11 @@ fn synthesize_register_call(
             ctx.alloc_expr(
                 Expr::Call {
                     callee: method_call_target,
-                    args: vec![name_arg, collector_arg, runner_arg],
+                    args: vec![
+                        CallArg::positional(name_arg),
+                        CallArg::positional(collector_arg),
+                        CallArg::positional(runner_arg),
+                    ],
                 },
                 span,
             )
@@ -1376,6 +1446,7 @@ fn synthesize_retry_policy_let(
         catch_arm_spans: la_arena::Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     Some(Item::Let(LetDef {
@@ -1617,6 +1688,7 @@ fn synthesize_client_let(
         catch_arm_spans: la_arena::Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     Item::Let(LetDef {
@@ -1870,6 +1942,7 @@ fn synthesize_client_new_companion(
         catch_arm_spans: la_arena::Arena::new(),
         member_access_member_spans: std::collections::HashMap::new(),
         path_segment_spans: std::collections::HashMap::new(),
+        call_arg_label_spans: std::collections::HashMap::new(),
     };
 
     let func_name = format!("{client_name}$new");
@@ -1877,6 +1950,7 @@ fn synthesize_client_new_companion(
         name: Name::new(&func_name),
         generic_params: vec![],
         params: vec![],
+        defaults: FunctionDefaults::empty(),
         return_type: None,
         throws: None,
         body: Some(FunctionBodyDef::Expr(body, source_map)),

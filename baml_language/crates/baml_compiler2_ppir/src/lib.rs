@@ -408,6 +408,7 @@ pub fn ppir_expansion_items(db: &dyn Db, file: SourceFile) -> PpirExpansionItems
                         name: SmolStr::new(format!("{}$stream", func.name)),
                         generic_params: func.generic_params.clone(),
                         params: func.params.clone(),
+                        defaults: func.defaults.clone(),
                         return_type: Some(stream_return_type.clone()),
                         throws: None,
                         body: Some(ast::FunctionBodyDef::Expr(body, source_map)),
@@ -437,6 +438,7 @@ pub fn ppir_expansion_items(db: &dyn Db, file: SourceFile) -> PpirExpansionItems
                             },
                             span,
                         }),
+                        default: None,
                         span,
                         name_span,
                     };
@@ -448,6 +450,7 @@ pub fn ppir_expansion_items(db: &dyn Db, file: SourceFile) -> PpirExpansionItems
                         name: SmolStr::new(format!("{}$parse_stream", func.name)),
                         generic_params: func.generic_params.clone(),
                         params: vec![sse_param],
+                        defaults: ast::FunctionDefaults::empty(),
                         return_type: Some(stream_return_type),
                         throws: None,
                         body: Some(ast::FunctionBodyDef::Expr(body, source_map)),

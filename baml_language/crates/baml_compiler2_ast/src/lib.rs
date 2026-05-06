@@ -254,6 +254,7 @@ mod tests {
                     .iter()
                     .map(|p| crate::ast::FunctionTypeParam {
                         name: p.name.clone(),
+                        optional: p.optional,
                         ty: strip_spans(&p.ty),
                     })
                     .collect(),
@@ -323,6 +324,49 @@ function deep_copy<T>(value: T) -> T {
 
         assert_eq!(function.generic_params.len(), 1);
         assert_eq!(function.generic_params[0].as_str(), "T");
+    }
+
+    #[test]
+    fn ast_preserves_parameter_defaults_and_call_labels() {
+        let source = r#"
+function Search(query: string, max_results: int = 10) -> int {
+  Search(query = "cats", max_results = 5)
+}
+"#;
+        let function = first_function(parse_and_lower(source));
+
+        assert!(function.params[0].default.is_none());
+        let default_id = function.params[1]
+            .default
+            .expect("expected default expression id");
+        assert!(matches!(
+            function.defaults.exprs.exprs[default_id.0],
+            Expr::Literal(_)
+        ));
+
+        let Some(FunctionBodyDef::Expr(body, _source_map)) = &function.body else {
+            panic!("expected expression body");
+        };
+        let call_id = body.root_expr.expect("expected body root expression");
+        let Expr::Block {
+            tail_expr: Some(tail),
+            ..
+        } = &body.exprs[call_id]
+        else {
+            panic!("expected block root");
+        };
+        let Expr::Call { args, .. } = &body.exprs[*tail] else {
+            panic!("expected call tail expression");
+        };
+
+        assert_eq!(
+            args[0].label.as_ref().map(|name| name.as_str()),
+            Some("query")
+        );
+        assert_eq!(
+            args[1].label.as_ref().map(|name| name.as_str()),
+            Some("max_results")
+        );
     }
 
     #[test]

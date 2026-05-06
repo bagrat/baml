@@ -299,6 +299,7 @@ impl std::fmt::Display for TypeExpr {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FunctionTypeParam {
     pub name: Option<Name>,
+    pub optional: bool,
     pub ty: TypeExpr,
 }
 
@@ -336,6 +337,20 @@ pub struct ExprBody {
     pub type_annotations: Arena<TypeExpr>,
     /// Root expression of the function body.
     pub root_expr: Option<ExprId>,
+}
+
+impl Default for ExprBody {
+    fn default() -> Self {
+        Self {
+            exprs: Arena::new(),
+            stmts: Arena::new(),
+            patterns: Arena::new(),
+            match_arms: Arena::new(),
+            catch_arms: Arena::new(),
+            type_annotations: Arena::new(),
+            root_expr: None,
+        }
+    }
 }
 
 impl ExprBody {
@@ -378,7 +393,13 @@ impl ExprBody {
             Expr::Call { callee, args } => {
                 let args_str: Vec<_> = args
                     .iter()
-                    .map(|a| self.display_expr_inner(*a, depth + 1))
+                    .map(|a| {
+                        let value = self.display_expr_inner(a.expr, depth + 1);
+                        match &a.label {
+                            Some(label) => format!("{label} = {value}"),
+                            None => value,
+                        }
+                    })
                     .collect();
                 format!(
                     "{}({})",
@@ -389,7 +410,13 @@ impl ExprBody {
             Expr::OptionalCall { callee, args } => {
                 let args_str: Vec<_> = args
                     .iter()
-                    .map(|a| self.display_expr_inner(*a, depth + 1))
+                    .map(|a| {
+                        let value = self.display_expr_inner(a.expr, depth + 1);
+                        match &a.label {
+                            Some(label) => format!("{label} = {value}"),
+                            None => value,
+                        }
+                    })
                     .collect();
                 format!(
                     "{}?.({})",
@@ -428,6 +455,9 @@ pub struct AstSourceMap {
     /// For multi-segment `Path` expressions, per-segment spans.
     /// `path_segment_spans[expr_id][i]` is the `TextRange` of `segments[i]`.
     pub path_segment_spans: HashMap<ExprId, Vec<TextRange>>,
+    /// For labeled call arguments, the span of the label name keyed by
+    /// `(call_expr_id, source_order_arg_index)`.
+    pub call_arg_label_spans: HashMap<(ExprId, usize), TextRange>,
 }
 
 impl AstSourceMap {
@@ -441,6 +471,7 @@ impl AstSourceMap {
             catch_arm_spans: Arena::new(),
             member_access_member_spans: HashMap::new(),
             path_segment_spans: HashMap::new(),
+            call_arg_label_spans: HashMap::new(),
         }
     }
 
@@ -484,6 +515,14 @@ impl AstSourceMap {
             .get(&id)
             .and_then(|spans| spans.get(segment_idx).copied())
             .unwrap_or_else(|| self.expr_span(id))
+    }
+
+    /// Look up a labeled call argument's label span.
+    pub fn call_arg_label_span(&self, call: ExprId, arg_index: usize) -> TextRange {
+        self.call_arg_label_spans
+            .get(&(call, arg_index))
+            .copied()
+            .unwrap_or_else(|| self.expr_span(call))
     }
 
     /// Look up the source span of a pattern by its `PatId`.
@@ -571,7 +610,7 @@ pub enum Expr {
     },
     Call {
         callee: ExprId,
-        args: Vec<ExprId>,
+        args: Vec<CallArg>,
     },
     Object {
         type_name: Option<TypePath>,
@@ -616,7 +655,7 @@ pub enum Expr {
     /// Optional call: `func?.(args)` — short-circuits to null if callee is null.
     OptionalCall {
         callee: ExprId,
-        args: Vec<ExprId>,
+        args: Vec<CallArg>,
     },
     /// Wraps an expression chain containing `?.` operators.
     /// Delimits the scope of null short-circuiting.
@@ -625,6 +664,18 @@ pub enum Expr {
         expr: ExprId,
     },
     Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallArg {
+    pub label: Option<Name>,
+    pub expr: ExprId,
+}
+
+impl CallArg {
+    pub fn positional(expr: ExprId) -> Self {
+        Self { label: None, expr }
+    }
 }
 
 /// Statements — modeled after `Stmt` in `body.rs`.
@@ -992,6 +1043,7 @@ pub struct FunctionDef {
     /// Generic type parameters (e.g., `["T", "U"]`). Empty for non-generic functions.
     pub generic_params: Vec<Name>,
     pub params: Vec<Param>,
+    pub defaults: FunctionDefaults,
     pub return_type: Option<SpannedTypeExpr>,
     pub throws: Option<SpannedTypeExpr>,
     pub body: Option<FunctionBodyDef>,
@@ -1000,6 +1052,21 @@ pub struct FunctionDef {
     pub attributes: Vec<RawAttribute>,
     pub span: TextRange,
     pub name_span: TextRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionDefaults {
+    pub exprs: ExprBody,
+    pub source_map: AstSourceMap,
+}
+
+impl FunctionDefaults {
+    pub fn empty() -> Self {
+        Self {
+            exprs: ExprBody::default(),
+            source_map: AstSourceMap::new(),
+        }
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1047,9 +1114,13 @@ pub struct Interpolation {
 pub struct Param {
     pub name: Name,
     pub type_expr: Option<SpannedTypeExpr>,
+    pub default: Option<DefaultExprId>,
     pub span: TextRange,
     pub name_span: TextRange,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DefaultExprId(pub ExprId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassDef {

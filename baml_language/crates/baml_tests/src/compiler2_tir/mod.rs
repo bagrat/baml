@@ -159,7 +159,7 @@ pub(crate) mod support {
             Expr::Unary { op, expr: inner } => format!("{op:?} {}", expr_desc(*inner, body)),
             Expr::Call { callee, args } => {
                 let callee_str = expr_desc(*callee, body);
-                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(*a, body)).collect();
+                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
                 format!("{callee_str}({})", arg_strs.join(", "))
             }
             Expr::Object {
@@ -206,7 +206,7 @@ pub(crate) mod support {
             }
             Expr::OptionalCall { callee, args } => {
                 let callee_str = expr_desc(*callee, body);
-                let args_str: Vec<String> = args.iter().map(|a| expr_desc(*a, body)).collect();
+                let args_str: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
                 format!("{}?.({})", callee_str, args_str.join(", "))
             }
             Expr::OptionalChain { expr } => expr_desc(*expr, body),
@@ -314,7 +314,7 @@ pub(crate) mod support {
         let expr = &body.exprs[expr_id];
         if let Expr::Call { callee, args } = expr {
             let callee_str = expr_desc(*callee, body);
-            let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(*a, body)).collect();
+            let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
             let type_params = if let Some(callee_ty) = inference.expression_type(*callee) {
                 collect_typevars(callee_ty)
             } else {
@@ -439,7 +439,7 @@ pub(crate) mod support {
             Expr::Call { callee, args } => {
                 // Show type params at call site when callee has TypeVars
                 let callee_desc = expr_desc(*callee, body);
-                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(*a, body)).collect();
+                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
                 let type_params = if let Some(callee_ty) = inference.expression_type(*callee) {
                     collect_typevars(callee_ty)
                 } else {
@@ -458,8 +458,8 @@ pub(crate) mod support {
                 .ok();
                 // Expand compound arguments (e.g. lambdas) below the call
                 for arg in args {
-                    if is_compound(&body.exprs[*arg]) {
-                        render_expr(*arg, body, inference, indent + 2, output);
+                    if is_compound(&body.exprs[arg.expr]) {
+                        render_expr(arg.expr, body, inference, indent + 2, output);
                     }
                 }
             }
@@ -1362,7 +1362,7 @@ pub(crate) mod support {
                     let callee_str = expr_desc_hir(*callee, body, prefix, local_type_names);
                     let arg_strs: Vec<String> = args
                         .iter()
-                        .map(|a| expr_desc_hir(*a, body, prefix, local_type_names))
+                        .map(|a| expr_desc_hir(a.expr, body, prefix, local_type_names))
                         .collect();
                     format!("{callee_str}({})", arg_strs.join(", "))
                 }
@@ -1435,7 +1435,7 @@ pub(crate) mod support {
                     let callee_str = expr_desc_hir(*callee, body, prefix, local_type_names);
                     let arg_strs: Vec<String> = args
                         .iter()
-                        .map(|a| expr_desc_hir(*a, body, prefix, local_type_names))
+                        .map(|a| expr_desc_hir(a.expr, body, prefix, local_type_names))
                         .collect();
                     format!("{callee_str}?.({})", arg_strs.join(", "))
                 }

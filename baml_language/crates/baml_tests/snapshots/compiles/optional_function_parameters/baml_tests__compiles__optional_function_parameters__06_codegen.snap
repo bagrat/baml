@@ -1,0 +1,32 @@
+---
+source: crates/baml_tests/src/generated_tests.rs
+---
+function user.Search(query: string, max_results: int, filter: string) -> int {
+    load_var max_results
+    return
+}
+
+function user.SearchService.Run(self: null, query: string, limit: int) -> int {
+    load_var query
+    load_var limit
+    load_var self
+    load_field .base
+    call user.Search
+    return
+}
+
+function user.UseMixedArgs() -> int {
+    load_const "dogs"
+    load_const 3
+    load_const "all"
+    call user.Search
+    return
+}
+
+function user.UseNamedDefaults() -> int {
+    load_const "cats"
+    load_const 5
+    load_const "recent"
+    call user.Search
+    return
+}

@@ -182,6 +182,7 @@ fn fill_omitted_nested_throws_with_never(type_expr: TypeExpr) -> TypeExpr {
                 .into_iter()
                 .map(|param| FunctionTypeParam {
                     name: param.name,
+                    optional: param.optional,
                     ty: fill_omitted_nested_throws_with_never(param.ty),
                 })
                 .collect(),
@@ -208,6 +209,7 @@ fn elaborate_immediate_callback_param(
             .into_iter()
             .map(|param| FunctionTypeParam {
                 name: param.name,
+                optional: param.optional,
                 ty: fill_omitted_nested_throws_with_never(param.ty),
             })
             .collect(),
@@ -259,6 +261,7 @@ fn elaborate_immediate_function_return_root(
                             .into_iter()
                             .map(|param| FunctionTypeParam {
                                 name: param.name,
+                                optional: param.optional,
                                 ty: fill_omitted_nested_throws_with_never(param.ty),
                             })
                             .collect(),
@@ -271,6 +274,7 @@ fn elaborate_immediate_function_return_root(
             };
             FunctionTypeParam {
                 name: param.name,
+                optional: param.optional,
                 ty,
             }
         })
