@@ -97,6 +97,79 @@ fn function_call() {
 }
 
 #[test]
+fn optional_default_prologue_and_source_omission() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+        function add(base: int, amount: int = base + 2) -> int {
+          base + amount
+        }
+
+        function main() -> int {
+          add(5)
+        }
+        "#,
+    );
+    mir_snapshot!(
+        "optional_default_prologue_and_source_omission",
+        render_mir(&db, file)
+    );
+}
+
+#[test]
+fn optional_named_gap_and_explicit_null() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+        function score(query: string, max_results: int = 10, filter: string? = null) -> int {
+          if filter == null {
+            max_results
+          } else {
+            max_results + 1
+          }
+        }
+
+        function is_null(value: int? = 7) -> bool {
+          value == null
+        }
+
+        function omitted_middle() -> int {
+          score("cats", filter = "recent")
+        }
+
+        function explicit_null() -> bool {
+          is_null(value = null)
+        }
+        "#,
+    );
+    mir_snapshot!(
+        "optional_named_gap_and_explicit_null",
+        render_mir(&db, file)
+    );
+}
+
+#[test]
+fn optional_dropping_adapter() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+        function combine(x: int, a: int = 10, b: int = 100) -> int {
+          x + a + b
+        }
+
+        function main() -> int {
+          let f: (x: int, b?: int) -> int = combine;
+          f(1, b = 5)
+        }
+        "#,
+    );
+    mir_snapshot!("optional_dropping_adapter", render_mir(&db, file));
+}
+
+#[test]
 fn while_loop() {
     let mut db = make_db();
     let file = db.add_file(

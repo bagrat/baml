@@ -496,6 +496,7 @@ fn value_type_tag(value: &Value) -> i64 {
     use bex_vm_types::types::type_tags;
 
     match value {
+        Value::OmittedArg => type_tags::UNKNOWN,
         Value::Int(_) => type_tags::INT,
         Value::Float(_) => type_tags::FLOAT,
         Value::Bool(_) => type_tags::BOOL,

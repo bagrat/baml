@@ -113,6 +113,15 @@ pub struct UserFunctionInfo {
     pub return_type: Ty,
 }
 
+/// Internal call argument after host binding has distinguished omission from
+/// explicit null. This is intentionally not part of the external bridge value
+/// surface.
+#[derive(Debug, Clone)]
+pub enum BexCallArg {
+    Provided(BexExternalValue),
+    OmittedDefault,
+}
+
 /// Result of an external future.
 struct FutureResult {
     id: HeapPtr,
@@ -830,6 +839,33 @@ impl BexEngine {
         }: FunctionCallContext,
         copy_objects: bool,
     ) -> Result<BexExternalValue, EngineError> {
+        let args = args.into_iter().map(BexCallArg::Provided).collect();
+        self.call_function_bound_args(
+            function_name,
+            args,
+            FunctionCallContext {
+                call_id,
+                host_ctx,
+                collectors,
+                cancel,
+            },
+            copy_objects,
+        )
+        .await
+    }
+
+    pub async fn call_function_bound_args(
+        self: &Arc<Self>,
+        function_name: &str,
+        args: Vec<BexCallArg>,
+        FunctionCallContext {
+            call_id,
+            host_ctx,
+            collectors,
+            cancel,
+        }: FunctionCallContext,
+        copy_objects: bool,
+    ) -> Result<BexExternalValue, EngineError> {
         // Fail fast if already cancelled — guarantees pre-cancelled tokens
         // always produce Err(Cancelled) regardless of function contents.
         if cancel.is_cancelled() {
@@ -860,11 +896,20 @@ impl BexEngine {
         let throws_type = self.function_throws_type(function_name);
 
         // Snapshot args for the root FunctionStart event before converting to VM values
-        let args_snapshot = args.clone();
+        let args_snapshot = args
+            .iter()
+            .filter_map(|arg| match arg {
+                BexCallArg::Provided(value) => Some(value.clone()),
+                BexCallArg::OmittedDefault => None,
+            })
+            .collect();
 
         let vm_args: Vec<Value> = args
             .into_iter()
-            .map(|arg| self.convert_external_to_vm_value(&mut vm, arg))
+            .map(|arg| match arg {
+                BexCallArg::Provided(arg) => self.convert_external_to_vm_value(&mut vm, arg),
+                BexCallArg::OmittedDefault => Value::OmittedArg,
+            })
             .collect();
 
         vm.set_entry_point(function_index, &vm_args);
@@ -1034,7 +1079,7 @@ impl BexEngine {
     }
 
     /// Get parameter names and types for a function by dereferencing its heap object.
-    pub fn function_params(&self, name: &str) -> Result<Vec<(&str, &Ty)>, EngineError> {
+    pub fn function_params(&self, name: &str) -> Result<Vec<(&str, &Ty, bool)>, EngineError> {
         let resolved = self
             .resolve_function_name(name)
             .ok_or(EngineError::FunctionNotFound {
@@ -1053,7 +1098,14 @@ impl BexEngine {
                 .param_names
                 .iter()
                 .zip(func.param_types.iter())
-                .map(|(name, ty)| (name.as_str(), ty))
+                .enumerate()
+                .map(|(idx, (name, ty))| {
+                    (
+                        name.as_str(),
+                        ty,
+                        func.param_has_default.get(idx).copied().unwrap_or(false),
+                    )
+                })
                 .collect()),
             other => Err(EngineError::TypeMismatch {
                 message: format!("Expected Function, got {other:?}"),

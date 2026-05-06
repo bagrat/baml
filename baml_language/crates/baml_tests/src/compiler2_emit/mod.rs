@@ -6,6 +6,9 @@
 
 use baml_compiler2_emit::{CompileOptions, generate_project_bytecode};
 use baml_project::ProjectDatabase;
+use insta::{assert_snapshot, with_settings};
+
+const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots/compiler2_emit");
 
 fn make_db() -> ProjectDatabase {
     let mut db = ProjectDatabase::new();
@@ -21,6 +24,14 @@ fn compile(db: &ProjectDatabase) -> bex_vm_types::Program {
         },
     )
     .expect("compilation should succeed")
+}
+
+macro_rules! emit_snapshot {
+    ($name:expr, $output:expr) => {
+        with_settings!({ snapshot_path => SNAPSHOT_PATH, omit_expression => true }, {
+            assert_snapshot!($name, $output);
+        });
+    };
 }
 
 #[test]
@@ -97,6 +108,71 @@ fn class_field_lookup() {
         program.function_indices.contains_key("user.origin"),
         "expected 'user.origin' in function_indices, got: {:?}",
         program.function_indices.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn optional_param_metadata_and_omitted_sentinel_emit() {
+    let mut db = make_db();
+    db.add_file(
+        "test.baml",
+        r#"
+        function add(base: int, amount: int = base + 2) -> int {
+          base + amount
+        }
+
+        function main() -> int {
+          add(5)
+        }
+        "#,
+    );
+    let program = compile(&db);
+
+    let add_idx = program.function_indices["user.add"];
+    let bex_vm_types::Object::Function(add) = &(*program.objects)[add_idx] else {
+        panic!("expected user.add to be a function");
+    };
+    assert_eq!(add.param_has_default, vec![false, true]);
+    assert!(
+        add.bytecode
+            .constants
+            .iter()
+            .any(|c| matches!(c, bex_vm_types::ConstValue::OmittedArg)),
+        "expected default prologue to compare against OmittedArg"
+    );
+
+    let main_idx = program.function_indices["user.main"];
+    let bex_vm_types::Object::Function(main) = &(*program.objects)[main_idx] else {
+        panic!("expected user.main to be a function");
+    };
+    assert!(
+        main.bytecode
+            .constants
+            .iter()
+            .any(|c| matches!(c, bex_vm_types::ConstValue::OmittedArg)),
+        "expected omitted source argument to be emitted as OmittedArg"
+    );
+}
+
+#[test]
+fn optional_defaults_emit_snapshot() {
+    let mut db = make_db();
+    db.add_file(
+        "test.baml",
+        r#"
+        function add(base: int, amount: int = base + 2) -> int {
+          base + amount
+        }
+
+        function main() -> int {
+          add(5)
+        }
+        "#,
+    );
+    let program = compile(&db);
+    emit_snapshot!(
+        "optional_defaults_emit_snapshot",
+        crate::engine::display_user_functions(&program)
     );
 }
 

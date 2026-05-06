@@ -160,6 +160,7 @@ pub fn attach_builtins(object: Object) -> Result<Object, VmInternalError> {
                 stream_return_type: function.stream_return_type,
                 param_names: function.param_names,
                 param_types: function.param_types,
+                param_has_default: function.param_has_default,
                 throws_type: function.throws_type,
                 origin: function.origin,
                 body_meta: function.body_meta,

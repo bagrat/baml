@@ -344,6 +344,9 @@ pub struct Function {
     /// Parameter types in declaration order.
     pub param_types: Vec<Ty>,
 
+    /// Whether each parameter has a BAML default expression.
+    pub param_has_default: Vec<bool>,
+
     /// Inferred throws type — the union of all types this function (and its callees)
     /// may throw. `None` if the function never throws. Used by the engine to convert
     /// uncaught throw values to `BexExternalValue`.
@@ -522,6 +525,11 @@ pub enum SentinelKind {
 /// would happen with any other object type that we don't want to have referential equality for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
+    /// Internal sentinel for an omitted defaulted argument.
+    ///
+    /// This value is only valid between call binding and a callee-entry default
+    /// prologue. It must not be serialized or exposed to host code.
+    OmittedArg,
     Null,
     Int(i64),
     Float(f64),
@@ -538,6 +546,7 @@ impl Value {
     /// Returns the [`HeapPtr`] if this is an [`Object`].
     pub const fn as_object_ptr(&self) -> Option<HeapPtr> {
         match self {
+            Value::OmittedArg => None,
             Value::Object(ptr) => Some(*ptr),
             _ => None,
         }
@@ -547,6 +556,7 @@ impl Value {
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Value::OmittedArg => write!(f, "<omitted>"),
             Value::Null => write!(f, "null"),
             Value::Int(int) => write!(f, "{int}"),
             Value::Float(float) => write!(f, "{}", format_float(*float)),
@@ -630,6 +640,7 @@ pub struct TestCase {
 /// Used in bytecode constants which are converted to `Value` when loading into the engine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ConstValue {
+    OmittedArg,
     Null,
     Int(i64),
     Float(f64),
@@ -645,6 +656,7 @@ impl ConstValue {
         F: Fn(crate::ObjectIndex) -> HeapPtr,
     {
         match self {
+            ConstValue::OmittedArg => Value::OmittedArg,
             ConstValue::Null => Value::Null,
             ConstValue::Int(v) => Value::Int(*v),
             ConstValue::Float(v) => Value::Float(*v),
@@ -846,6 +858,7 @@ pub struct PendingFuture {
 /// that creates this automatically based on the [`Value`] enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
+    OmittedArg,
     Int,
     Float,
     Bool,
@@ -855,6 +868,7 @@ pub enum Type {
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Type::OmittedArg => write!(f, "omitted argument"),
             Type::Int => write!(f, "int"),
             Type::Float => write!(f, "float"),
             Type::Bool => write!(f, "bool"),
@@ -873,6 +887,7 @@ impl Type {
     /// Get the type of a value.
     pub fn of(value: &Value, when_object: impl FnOnce(HeapPtr) -> ObjectType) -> Self {
         match value {
+            Value::OmittedArg => Type::OmittedArg,
             Value::Int(_) => Type::Int,
             Value::Float(_) => Type::Float,
             Value::Bool(_) => Type::Bool,

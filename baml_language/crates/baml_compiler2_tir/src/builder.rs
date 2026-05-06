@@ -308,6 +308,8 @@ pub struct TypeInferenceBuilder<'db> {
     pub param_types: Vec<(Name, Ty)>,
     /// Full parameter binding plans for checked call expressions.
     pub call_plans: FxHashMap<ExprId, crate::inference::CallPlan>,
+    /// Function adapters required by checked optional-parameter coercions.
+    pub function_coercions: FxHashMap<ExprId, crate::inference::FunctionCoercion>,
     /// Accumulates `FileScopeId → Ty::Function` for every lambda expression
     /// encountered during inline body inference (including nested lambdas).
     /// NOT saved/restored by `infer_lambda_body`, so types from arbitrarily
@@ -497,6 +499,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             path_member_resolutions: FxHashMap::default(),
             param_types: Vec::new(),
             call_plans: FxHashMap::default(),
+            function_coercions: FxHashMap::default(),
             nested_lambda_types: FxHashMap::default(),
             lambda_effective_throws: FxHashMap::default(),
         }
@@ -528,6 +531,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         FxHashMap<ExprId, Vec<crate::inference::MemberResolution<'db>>>,
         Vec<(Name, Ty)>,
         FxHashMap<ExprId, crate::inference::CallPlan>,
+        FxHashMap<ExprId, crate::inference::FunctionCoercion>,
         FxHashMap<FileScopeId, Ty>,
     ) {
         let diagnostics = self.context.finish();
@@ -542,6 +546,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             self.path_member_resolutions,
             self.param_types,
             self.call_plans,
+            self.function_coercions,
             self.nested_lambda_types,
         )
     }
@@ -982,6 +987,65 @@ impl<'db> TypeInferenceBuilder<'db> {
                     && self.is_subtype(actual_val, &expected_args[1])
             }
             _ => false,
+        }
+    }
+
+    fn function_coercion_for(
+        &self,
+        got: &Ty,
+        expected: &Ty,
+    ) -> Option<crate::inference::FunctionCoercion> {
+        let expanded_got = self.expand_alias_chains(got.clone());
+        let expanded_expected = self.expand_alias_chains(expected.clone());
+        let (
+            Ty::Function {
+                params: source_params,
+                ..
+            },
+            Ty::Function {
+                params: target_params,
+                ret: target_return,
+                ..
+            },
+        ) = (&expanded_got, &expanded_expected)
+        else {
+            return None;
+        };
+
+        if !self.is_subtype(&expanded_got, &expanded_expected) {
+            return None;
+        }
+
+        if Self::function_params_runtime_compatible(source_params, target_params) {
+            return None;
+        }
+
+        Some(crate::inference::FunctionCoercion {
+            source_params: source_params.clone(),
+            target_params: target_params.clone(),
+            target_return: target_return.as_ref().clone(),
+        })
+    }
+
+    fn function_params_runtime_compatible(
+        source_params: &[FunctionParamTy],
+        target_params: &[FunctionParamTy],
+    ) -> bool {
+        if source_params.len() != target_params.len() {
+            return false;
+        }
+
+        source_params
+            .iter()
+            .zip(target_params)
+            .all(|(source, target)| {
+                source.mode == target.mode && (source.is_required() || source.name == target.name)
+            })
+    }
+
+    fn record_function_coercion_if_needed(&mut self, expr_id: ExprId, got: &Ty, expected: &Ty) {
+        if let Some(coercion) = self.function_coercion_for(got, expected) {
+            self.function_coercions.insert(expr_id, coercion);
         }
     }
 
@@ -2300,6 +2364,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     self.report_result_type_mismatch(expr_id, &checked.result, expected);
                 }
 
+                self.record_function_coercion_if_needed(expr_id, &checked.result, expected);
                 self.record_expr_type(expr_id, checked.result.clone());
                 checked.result
             }
@@ -2466,6 +2531,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 Vec::new(),
                             );
                         }
+                        self.record_function_coercion_if_needed(expr_id, &result, expected_fn_ty);
                         self.record_expr_type(expr_id, result.clone());
                         if let Some(fsi) = lambda_fsi {
                             self.nested_lambda_types.insert(fsi, result.clone());
@@ -2513,6 +2579,8 @@ impl<'db> TypeInferenceBuilder<'db> {
                         expr_id,
                         Vec::new(),
                     );
+                } else {
+                    self.record_function_coercion_if_needed(expr_id, &inferred, expected);
                 }
                 inferred
             }
@@ -2724,6 +2792,8 @@ impl<'db> TypeInferenceBuilder<'db> {
                             *value,
                             Vec::new(),
                         );
+                    } else {
+                        self.record_function_coercion_if_needed(*value, &value_ty, decl_ty);
                     }
                     // Update the local to the assigned value's type (invalidates narrowing)
                     if let Expr::Path(segments) = &body.exprs[*target] {
@@ -6672,6 +6742,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         let saved_path_member_resolutions = std::mem::take(&mut self.path_member_resolutions);
         let saved_lambda_effective_throws = std::mem::take(&mut self.lambda_effective_throws);
         let saved_call_plans = std::mem::take(&mut self.call_plans);
+        let saved_function_coercions = std::mem::take(&mut self.function_coercions);
 
         // Extend generic params with the lambda's own generic params
         let mut new_generic_params = self.generic_params.clone();
@@ -6769,6 +6840,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         self.path_member_resolutions = saved_path_member_resolutions;
         self.lambda_effective_throws = saved_lambda_effective_throws;
         self.call_plans = saved_call_plans;
+        self.function_coercions = saved_function_coercions;
         self.locals = saved_locals;
         self.declared_types = saved_declared;
         self.let_binding_patterns = saved_let_binding_patterns;

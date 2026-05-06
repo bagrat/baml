@@ -31,7 +31,7 @@ use text_size::TextRange;
 use crate::{
     builder::TypeInferenceBuilder,
     infer_context::{InferContext, TypeCheckDiagnostics},
-    ty::{Ty, TyAttr},
+    ty::{FunctionParamTy, Ty, TyAttr},
 };
 
 fn inference_owner_scope(
@@ -142,6 +142,13 @@ pub struct ScopeInference<'db> {
     param_types: Vec<(Name, Ty)>,
     /// Full parameter binding plan for checked calls.
     call_plans: FxHashMap<ExprId, CallPlan>,
+    /// Function value adapters required after structural function subtyping.
+    ///
+    /// Optional parameters are matched by name in TIR types, but runtime calls
+    /// are positional and exact-arity. MIR uses this metadata to synthesize a
+    /// wrapper that drops/reorders optional parameters before the VM sees the
+    /// call.
+    function_coercions: FxHashMap<ExprId, FunctionCoercion>,
     /// Diagnostics and other rare data. Heap-allocated only when non-empty.
     extra: Option<Box<ScopeInferenceExtra<'db>>>,
 }
@@ -161,6 +168,13 @@ pub enum ParamBinding {
         param_index: usize,
         param_name: Name,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCoercion {
+    pub source_params: Vec<FunctionParamTy>,
+    pub target_params: Vec<FunctionParamTy>,
+    pub target_return: Ty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +230,16 @@ impl<'db> ScopeInference<'db> {
     /// Look up the full argument binding plan for a call expression.
     pub fn call_plan(&self, expr_id: ExprId) -> Option<&CallPlan> {
         self.call_plans.get(&expr_id)
+    }
+
+    /// Iterate over all call binding plans in this scope.
+    pub fn iter_call_plans(&self) -> impl Iterator<Item = (&ExprId, &CallPlan)> {
+        self.call_plans.iter()
+    }
+
+    /// Iterate over all function adapters required by checked coercions.
+    pub fn iter_function_coercions(&self) -> impl Iterator<Item = (&ExprId, &FunctionCoercion)> {
+        self.function_coercions.iter()
     }
 
     /// Iterate over all (`ExprId`, Ty) pairs for expressions in this scope.
@@ -366,6 +390,7 @@ fn infer_scope_types_cycle_initial<'db>(
         nested_lambda_types: FxHashMap::default(),
         param_types: Vec::new(),
         call_plans: FxHashMap::default(),
+        function_coercions: FxHashMap::default(),
         extra: None,
     }
 }
@@ -878,6 +903,7 @@ pub fn infer_scope_types<'db>(
         path_member_resolutions,
         param_types,
         call_plans,
+        function_coercions,
         nested_lambda_types,
     ) = builder.finish();
 
@@ -898,6 +924,7 @@ pub fn infer_scope_types<'db>(
         nested_lambda_types,
         param_types,
         call_plans,
+        function_coercions,
         extra,
     }
 }

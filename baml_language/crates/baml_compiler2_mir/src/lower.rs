@@ -51,7 +51,7 @@ struct CatchContext {
 
 // ─── Type conversion: TIR Ty → baml_type::Ty ────────────────────────────────
 
-use baml_compiler2_tir::ty::{PrimitiveType, QualifiedTypeName, Ty as Tir2Ty};
+use baml_compiler2_tir::ty::{FunctionParamMode, PrimitiveType, QualifiedTypeName, Ty as Tir2Ty};
 
 pub fn qtn_to_type_name(qtn: &QualifiedTypeName) -> TypeName {
     let module_path = std::iter::once(qtn.package().clone())
@@ -378,6 +378,11 @@ struct LoweringContext<'db> {
         (FileScopeId, AstExprId),
         Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
     >,
+    // Full-arity argument binding plans from TIR.
+    call_plans: FxHashMap<(FileScopeId, AstExprId), baml_compiler2_tir::inference::CallPlan>,
+    // Function-value adapters from TIR checked coercions.
+    function_coercions:
+        FxHashMap<(FileScopeId, AstExprId), baml_compiler2_tir::inference::FunctionCoercion>,
 
     // The FileScopeId of the expression body currently being lowered.
     // Updated when descending into lambda bodies (Phase 3+).
@@ -580,6 +585,14 @@ impl<'db> LoweringContext<'db> {
             (FileScopeId, AstExprId),
             Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
         > = FxHashMap::default();
+        let mut call_plans: FxHashMap<
+            (FileScopeId, AstExprId),
+            baml_compiler2_tir::inference::CallPlan,
+        > = FxHashMap::default();
+        let mut function_coercions: FxHashMap<
+            (FileScopeId, AstExprId),
+            baml_compiler2_tir::inference::FunctionCoercion,
+        > = FxHashMap::default();
 
         let merge_scope =
             |fsi: FileScopeId,
@@ -594,6 +607,14 @@ impl<'db> LoweringContext<'db> {
              path_member_resolutions: &mut FxHashMap<
                 (FileScopeId, AstExprId),
                 Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
+            >,
+             call_plans: &mut FxHashMap<
+                (FileScopeId, AstExprId),
+                baml_compiler2_tir::inference::CallPlan,
+            >,
+             function_coercions: &mut FxHashMap<
+                (FileScopeId, AstExprId),
+                baml_compiler2_tir::inference::FunctionCoercion,
             >| {
                 let scope_id = index.scope_ids[fsi.index() as usize];
                 let inference = infer_scope_types(db, scope_id);
@@ -615,6 +636,12 @@ impl<'db> LoweringContext<'db> {
                 for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
                     path_member_resolutions.insert((fsi, expr_id), member_resolutions.clone());
                 }
+                for (&expr_id, plan) in inference.iter_call_plans() {
+                    call_plans.insert((fsi, expr_id), plan.clone());
+                }
+                for (&expr_id, coercion) in inference.iter_function_coercions() {
+                    function_coercions.insert((fsi, expr_id), coercion.clone());
+                }
             };
 
         // Include the function scope itself
@@ -626,6 +653,8 @@ impl<'db> LoweringContext<'db> {
             &mut exhaustive_matches,
             &mut path_root_types,
             &mut path_member_resolutions,
+            &mut call_plans,
+            &mut function_coercions,
         );
 
         // Include all descendant scopes (blocks, lambdas, etc.)
@@ -641,6 +670,8 @@ impl<'db> LoweringContext<'db> {
                 &mut exhaustive_matches,
                 &mut path_root_types,
                 &mut path_member_resolutions,
+                &mut call_plans,
+                &mut function_coercions,
             );
         }
 
@@ -721,6 +752,8 @@ impl<'db> LoweringContext<'db> {
             exhaustive_matches,
             path_root_types,
             path_member_resolutions,
+            call_plans,
+            function_coercions,
             current_scope: func_scope_id,
             body: expr_body,
             source_map,
@@ -777,6 +810,14 @@ impl<'db> LoweringContext<'db> {
             (FileScopeId, AstExprId),
             Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
         > = FxHashMap::default();
+        let mut call_plans: FxHashMap<
+            (FileScopeId, AstExprId),
+            baml_compiler2_tir::inference::CallPlan,
+        > = FxHashMap::default();
+        let mut function_coercions: FxHashMap<
+            (FileScopeId, AstExprId),
+            baml_compiler2_tir::inference::FunctionCoercion,
+        > = FxHashMap::default();
 
         let merge_scope =
             |fsi: FileScopeId,
@@ -791,6 +832,14 @@ impl<'db> LoweringContext<'db> {
              path_member_resolutions: &mut FxHashMap<
                 (FileScopeId, AstExprId),
                 Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
+            >,
+             call_plans: &mut FxHashMap<
+                (FileScopeId, AstExprId),
+                baml_compiler2_tir::inference::CallPlan,
+            >,
+             function_coercions: &mut FxHashMap<
+                (FileScopeId, AstExprId),
+                baml_compiler2_tir::inference::FunctionCoercion,
             >| {
                 let scope_id = index.scope_ids[fsi.index() as usize];
                 let inference = infer_scope_types(db, scope_id);
@@ -812,6 +861,12 @@ impl<'db> LoweringContext<'db> {
                 for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
                     path_member_resolutions.insert((fsi, expr_id), member_resolutions.clone());
                 }
+                for (&expr_id, plan) in inference.iter_call_plans() {
+                    call_plans.insert((fsi, expr_id), plan.clone());
+                }
+                for (&expr_id, coercion) in inference.iter_function_coercions() {
+                    function_coercions.insert((fsi, expr_id), coercion.clone());
+                }
             };
 
         // Include the let scope itself
@@ -823,6 +878,8 @@ impl<'db> LoweringContext<'db> {
             &mut exhaustive_matches,
             &mut path_root_types,
             &mut path_member_resolutions,
+            &mut call_plans,
+            &mut function_coercions,
         );
 
         // Include all descendant scopes (blocks, closures within the initializer)
@@ -838,6 +895,8 @@ impl<'db> LoweringContext<'db> {
                 &mut exhaustive_matches,
                 &mut path_root_types,
                 &mut path_member_resolutions,
+                &mut call_plans,
+                &mut function_coercions,
             );
         }
 
@@ -891,6 +950,8 @@ impl<'db> LoweringContext<'db> {
             exhaustive_matches,
             path_root_types,
             path_member_resolutions,
+            call_plans,
+            function_coercions,
             current_scope: let_scope_id,
             body: expr_body,
             source_map,
@@ -1285,6 +1346,8 @@ impl LoweringContext<'_> {
         self.exit_block = exit;
         self.builder.set_current_block(entry);
 
+        self.lower_default_parameter_prologue(func_data);
+
         // Lower root expression into return place
         let root_expr = self.body.root_expr;
         if let Some(root) = root_expr {
@@ -1319,6 +1382,67 @@ impl LoweringContext<'_> {
         mir.lambdas = std::mem::take(&mut self.pending_lambdas);
 
         mir
+    }
+
+    fn lower_default_parameter_prologue(
+        &mut self,
+        func_data: &baml_compiler2_hir::item_tree::Function,
+    ) {
+        for param in &func_data.params {
+            let Some(default_ref) = param.default.as_ref() else {
+                continue;
+            };
+
+            let Some(&param_local) = self.locals.get(&param.name) else {
+                continue;
+            };
+
+            let test_local = self.builder.temp(Ty::Bool {
+                attr: TyAttr::default(),
+            });
+            self.builder.assign(
+                Place::local(test_local),
+                Rvalue::BinaryOp {
+                    op: BinOp::Eq,
+                    left: Operand::Copy(Place::local(param_local)),
+                    right: Operand::Constant(Constant::OmittedArg),
+                },
+            );
+
+            let default_block = self.builder.create_block();
+            let next_block = self.builder.create_block();
+            self.builder.branch(
+                Operand::Copy(Place::local(test_local)),
+                default_block,
+                next_block,
+            );
+
+            self.builder.set_current_block(default_block);
+            self.lower_default_expr(
+                default_ref.expr.0,
+                &func_data.defaults,
+                Place::local(param_local),
+            );
+            if !self.builder.is_current_terminated() {
+                self.builder.goto(next_block);
+            }
+
+            self.builder.set_current_block(next_block);
+        }
+    }
+
+    fn lower_default_expr(
+        &mut self,
+        expr_id: AstExprId,
+        defaults: &baml_compiler2_ast::FunctionDefaults,
+        dest: Place,
+    ) {
+        let saved_body = std::mem::replace(&mut self.body, defaults.exprs.clone());
+        let saved_source_map =
+            std::mem::replace(&mut self.source_map, Some(defaults.source_map.clone()));
+        self.lower_expr(expr_id, dest);
+        self.source_map = saved_source_map;
+        self.body = saved_body;
     }
 
     /// Lower a top-level let binding's initializer into a zero-arg `MirFunctionBody`.
@@ -1367,6 +1491,101 @@ impl LoweringContext<'_> {
         let mut body = builder.build_body();
         optimize::optimize_function_body(&mut body);
         body
+    }
+
+    fn lower_optional_function_adapter(
+        &mut self,
+        expr_id: AstExprId,
+        coercion: baml_compiler2_tir::inference::FunctionCoercion,
+        dest: Place,
+    ) {
+        let original_ty = self.expr_ty(expr_id);
+        let original_local = self.builder.temp(original_ty);
+        self.lower_expr_without_function_coercion(expr_id, Place::Local(original_local));
+        self.builder.local_decl_mut(original_local).is_captured = true;
+
+        let parent_name = self.builder.name().to_string();
+        let adapter_count = self
+            .synthetic_name_counts
+            .entry("__optional_adapter".to_string())
+            .or_insert(0);
+        let adapter_idx = *adapter_count;
+        *adapter_count += 1;
+        let adapter_name = format!("<optional-adapter({parent_name}, {adapter_idx})>");
+
+        let mut adapter_builder =
+            MirBuilder::new(Name::new(&adapter_name), coercion.target_params.len());
+
+        let ret_ty = convert_tir2_ty(&coercion.target_return, &self.resolved_aliases);
+        let ret = adapter_builder.declare_local(Some(Name::new("_0")), ret_ty, None, false);
+
+        for param in &coercion.target_params {
+            let param_ty = convert_tir2_ty(&param.ty, &self.resolved_aliases);
+            adapter_builder.declare_local(param.name.clone(), param_ty, None, false);
+        }
+
+        let entry = adapter_builder.create_block();
+        let after_call = adapter_builder.create_block();
+        adapter_builder.set_current_block(entry);
+
+        let mut next_required_target = 0usize;
+        let mut source_args = Vec::with_capacity(coercion.source_params.len());
+        for source_param in &coercion.source_params {
+            match source_param.mode {
+                FunctionParamMode::Required => {
+                    let target_index = coercion
+                        .target_params
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, param)| param.is_required())
+                        .nth(next_required_target)
+                        .map(|(idx, _)| idx)
+                        .unwrap_or(next_required_target);
+                    next_required_target += 1;
+                    source_args.push(Operand::Copy(Place::Local(Local(target_index + 1))));
+                }
+                FunctionParamMode::Optional => {
+                    let target_index = source_param.name.as_ref().and_then(|name| {
+                        coercion.target_params.iter().position(|param| {
+                            param.is_optional() && param.name.as_ref() == Some(name)
+                        })
+                    });
+                    if let Some(target_index) = target_index {
+                        source_args.push(Operand::Copy(Place::Local(Local(target_index + 1))));
+                    } else {
+                        source_args.push(Operand::Constant(Constant::OmittedArg));
+                    }
+                }
+            }
+        }
+
+        adapter_builder.call(
+            Operand::Copy(Place::Capture(0)),
+            source_args,
+            Place::Local(ret),
+            after_call,
+            None,
+        );
+        adapter_builder.set_current_block(after_call);
+        adapter_builder.return_();
+
+        let mut adapter_mir = adapter_builder.build();
+        optimize::optimize_function(&mut adapter_mir);
+        adapter_mir.item_ref = ItemRef::Free {
+            package: Name::new(""),
+            namespace: vec![],
+            name: Name::new(&adapter_name),
+        };
+
+        let lambda_idx = self.pending_lambdas.len();
+        self.pending_lambdas.push(adapter_mir);
+        self.builder.assign(
+            dest,
+            Rvalue::MakeClosure {
+                lambda_idx,
+                captures: vec![Operand::Copy(Place::Local(original_local))],
+            },
+        );
     }
 
     /// Lower a lambda expression into a nested `MirFunction` and emit a
@@ -1701,6 +1920,18 @@ impl LoweringContext<'_> {
     }
 
     fn lower_expr(&mut self, expr_id: AstExprId, dest: Place) {
+        if let Some(coercion) = self
+            .function_coercions
+            .get(&(self.current_scope, expr_id))
+            .cloned()
+        {
+            self.lower_optional_function_adapter(expr_id, coercion, dest);
+        } else {
+            self.lower_expr_without_function_coercion(expr_id, dest);
+        }
+    }
+
+    fn lower_expr_without_function_coercion(&mut self, expr_id: AstExprId, dest: Place) {
         let prev_span = self.builder.current_source_span;
         if let Some(span) = self.span_for_expr(expr_id) {
             self.builder.current_source_span = Some(span);
@@ -2689,6 +2920,24 @@ impl LoweringContext<'_> {
 // ─── 3.5: Call lowering with builtin detection ────────────────────────────────
 
 impl LoweringContext<'_> {
+    fn lower_call_arg_operands(&mut self, expr_id: AstExprId, args: &[AstExprId]) -> Vec<Operand> {
+        let Some(plan) = self.call_plans.get(&(self.current_scope, expr_id)).cloned() else {
+            return args.iter().map(|&a| self.lower_to_operand(a)).collect();
+        };
+
+        plan.bindings
+            .into_iter()
+            .map(|binding| match binding {
+                baml_compiler2_tir::inference::ParamBinding::Provided { arg, .. } => {
+                    self.lower_to_operand(arg)
+                }
+                baml_compiler2_tir::inference::ParamBinding::OmittedDefault { .. } => {
+                    Operand::Constant(Constant::OmittedArg)
+                }
+            })
+            .collect()
+    }
+
     fn lower_call(
         &mut self,
         expr_id: AstExprId,
@@ -2771,7 +3020,7 @@ impl LoweringContext<'_> {
                         }
                     };
                     let mut all_args = vec![receiver_op];
-                    all_args.extend(args.iter().map(|&a| self.lower_to_operand(a)));
+                    all_args.extend(self.lower_call_arg_operands(expr_id, args));
                     (callee_op, all_args)
                 } else {
                     // Non-self method or package function reference:
@@ -2791,15 +3040,11 @@ impl LoweringContext<'_> {
                             None => self.lower_to_operand(callee),
                         }
                     };
-                    let arg_ops: Vec<Operand> =
-                        args.iter().map(|&a| self.lower_to_operand(a)).collect();
-                    (callee_op, arg_ops)
+                    (callee_op, self.lower_call_arg_operands(expr_id, args))
                 }
             } else {
                 let callee_op = self.lower_to_operand(callee);
-                let arg_ops: Vec<Operand> =
-                    args.iter().map(|&a| self.lower_to_operand(a)).collect();
-                (callee_op, arg_ops)
+                (callee_op, self.lower_call_arg_operands(expr_id, args))
             }
         } else if let AstExpr::Path(segments) = &callee_expr {
             // Check path_member_resolutions first (local-rooted paths like `self.method()`
@@ -2877,7 +3122,7 @@ impl LoweringContext<'_> {
                     Operand::Copy(Place::local(recv_local))
                 };
                 let mut all_args = vec![receiver_op];
-                all_args.extend(args.iter().map(|&a| self.lower_to_operand(a)));
+                all_args.extend(self.lower_call_arg_operands(expr_id, args));
                 (callee_op, all_args)
             } else if is_pkg_method {
                 // Package-path method call (via flat resolutions): same treatment.
@@ -2900,23 +3145,18 @@ impl LoweringContext<'_> {
                 };
                 if let Some(receiver_op) = receiver_op {
                     let mut all_args = vec![receiver_op];
-                    all_args.extend(args.iter().map(|&a| self.lower_to_operand(a)));
+                    all_args.extend(self.lower_call_arg_operands(expr_id, args));
                     (callee_op, all_args)
                 } else {
-                    let arg_ops: Vec<Operand> =
-                        args.iter().map(|&a| self.lower_to_operand(a)).collect();
-                    (callee_op, arg_ops)
+                    (callee_op, self.lower_call_arg_operands(expr_id, args))
                 }
             } else {
                 let callee_op = self.lower_to_operand(callee);
-                let arg_ops: Vec<Operand> =
-                    args.iter().map(|&a| self.lower_to_operand(a)).collect();
-                (callee_op, arg_ops)
+                (callee_op, self.lower_call_arg_operands(expr_id, args))
             }
         } else {
             let callee_op = self.lower_to_operand(callee);
-            let arg_ops: Vec<Operand> = args.iter().map(|&a| self.lower_to_operand(a)).collect();
-            (callee_op, arg_ops)
+            (callee_op, self.lower_call_arg_operands(expr_id, args))
         };
 
         let target = self.builder.create_block();

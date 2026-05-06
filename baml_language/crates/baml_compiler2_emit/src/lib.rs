@@ -488,6 +488,7 @@ pub fn generate_project_bytecode_with_opt(
                         },
                         param_names: Vec::new(),
                         param_types: Vec::new(),
+                        param_has_default: Vec::new(),
                         throws_type: None,
                         origin: FunctionOrigin::Builtin,
                         body_meta: None,
@@ -514,6 +515,7 @@ pub fn generate_project_bytecode_with_opt(
                     },
                     param_names: Vec::new(),
                     param_types: Vec::new(),
+                    param_has_default: Vec::new(),
                     throws_type: None,
                     origin: FunctionOrigin::Builtin,
                     body_meta: None,
@@ -522,11 +524,12 @@ pub fn generate_project_bytecode_with_opt(
             };
 
             // Set function metadata from signature
-            let (param_names, param_types, return_type) =
+            let (param_names, param_types, param_has_default, return_type) =
                 compute_function_metadata_from_item_tree(db, *file, func_data, cache_pass4);
             compiled_fn.return_type = return_type;
             compiled_fn.param_names = param_names;
             compiled_fn.param_types = param_types;
+            compiled_fn.param_has_default = param_has_default;
 
             // Set inferred throws type from TIR throw inference
             compiled_fn.throws_type = compute_throws_type(db, *file, &func_data.name, cache_pass4);
@@ -739,6 +742,7 @@ pub fn generate_project_bytecode_with_opt(
                 },
                 param_names: vec!["registry".to_string()],
                 param_types: Vec::new(), // type not needed for chainer dispatch
+                param_has_default: vec![false],
                 throws_type: None,
                 origin: FunctionOrigin::Internal,
                 body_meta: None,
@@ -914,7 +918,7 @@ fn compute_function_metadata_from_item_tree(
     file: baml_base::SourceFile,
     func_data: &baml_compiler2_hir::item_tree::Function,
     cache: &ResolvedAliases,
-) -> (Vec<String>, Vec<baml_type::Ty>, baml_type::Ty) {
+) -> (Vec<String>, Vec<baml_type::Ty>, Vec<bool>, baml_type::Ty) {
     let param_names: Vec<String> = func_data
         .params
         .iter()
@@ -959,13 +963,19 @@ fn compute_function_metadata_from_item_tree(
         })
         .collect();
 
+    let param_has_default: Vec<bool> = func_data
+        .params
+        .iter()
+        .map(|p| p.default.is_some())
+        .collect();
+
     let return_type = func_data
         .return_type
         .as_ref()
         .map(|te| resolve(&te.expr))
         .unwrap_or_else(null_ty);
 
-    (param_names, param_types, return_type)
+    (param_names, param_types, param_has_default, return_type)
 }
 
 /// Lower a PPIR-computed stream-expanded `TypeExpr` to `baml_type::Ty`.
@@ -1310,6 +1320,7 @@ fn compile_init_function<'db>(
                     },
                     param_names: Vec::new(),
                     param_types: Vec::new(),
+                    param_has_default: Vec::new(),
                     throws_type: None,
                     origin: FunctionOrigin::Internal,
                     body_meta: None,
@@ -1382,6 +1393,7 @@ fn compile_init_function<'db>(
         },
         param_names: Vec::new(),
         param_types: Vec::new(),
+        param_has_default: Vec::new(),
         throws_type: None,
         origin: FunctionOrigin::Internal,
         body_meta: None,
