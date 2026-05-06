@@ -64,6 +64,19 @@ pub enum DefaultValue {
     Literal(baml_base::Literal),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CallableParam {
+    pub name: Option<baml_base::Name>,
+    pub ty: Ty,
+    pub mode: CodegenFunctionParamMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CodegenFunctionParamMode {
+    Required,
+    Optional,
+}
+
 /// A resolved type in BAML.
 ///
 /// Unlike `baml_compiler_vir::Ty` which may contain `Unknown`, `Error`, `Never` references,
@@ -119,7 +132,7 @@ pub enum Ty {
 
     /// Callable type, e.g. `callable<[int, string], bool>`.
     Callable {
-        params: Vec<Ty>,
+        params: Vec<CallableParam>,
         ret: Box<Ty>,
     },
 
@@ -176,7 +189,7 @@ impl Ty {
             | Ty::BuiltinUnknown => Ok(()),
             Ty::Class(_, args) => args.iter().try_for_each(Ty::validate),
             Ty::Callable { params, ret } => {
-                params.iter().try_for_each(Ty::validate)?;
+                params.iter().try_for_each(|param| param.ty.validate())?;
                 ret.validate()
             }
             Ty::Null => Ok(()),
@@ -275,7 +288,18 @@ impl fmt::Display for Ty {
             Ty::Callable { params, ret } => {
                 let param_strs: Vec<std::string::String> = params
                     .iter()
-                    .map(std::string::ToString::to_string)
+                    .map(|param| {
+                        let ty = &param.ty;
+                        match (&param.name, param.mode) {
+                            (Some(name), CodegenFunctionParamMode::Optional) => {
+                                format!("{name}?: {ty}")
+                            }
+                            (Some(name), CodegenFunctionParamMode::Required) => {
+                                format!("{name}: {ty}")
+                            }
+                            (None, _) => ty.to_string(),
+                        }
+                    })
                     .collect();
                 write!(f, "callable<[{}], {ret}>", param_strs.join(", "))
             }

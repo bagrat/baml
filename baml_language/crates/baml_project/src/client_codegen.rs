@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use baml_codegen_types::{self as cg, Origin, SymbolPool};
-use baml_compiler2_ast::{DeclarativeMeta, FunctionOrigin};
+use baml_compiler2_ast::{self as ast, DeclarativeMeta, FunctionOrigin};
 use baml_compiler2_hir::{
     compiler2_all_files, file_package,
     ids::{FunctionMarker, LocalItemId},
@@ -16,7 +16,7 @@ use baml_compiler2_hir::{
 use baml_compiler2_tir::{
     lower_type_expr,
     normalize::find_recursive_aliases,
-    ty::{PrimitiveType, QualifiedTypeName, Ty as TirTy},
+    ty::{FunctionParamMode, PrimitiveType, QualifiedTypeName, Ty as TirTy},
 };
 use baml_db::Name;
 
@@ -33,6 +33,29 @@ fn name_from_qtn(qtn: &QualifiedTypeName) -> cg::Name {
         pkg: qtn.package().clone(),
         namespace_path: qtn.namespace().clone(),
         name: qtn.name().clone(),
+    }
+}
+
+fn lower_codegen_default(
+    default_ref: Option<&baml_compiler2_hir::item_tree::DefaultExprRef>,
+    defaults: &ast::FunctionDefaults,
+) -> Option<cg::FunctionArgumentDefault> {
+    let default_ref = default_ref?;
+    let expr = &defaults.exprs.exprs[default_ref.expr.0];
+    match expr {
+        ast::Expr::Null => Some(cg::FunctionArgumentDefault::Null),
+        ast::Expr::Literal(lit) => Some(cg::FunctionArgumentDefault::Literal(
+            cg::DefaultLiteral::Scalar(lit.clone()),
+        )),
+        ast::Expr::Array { elements } if elements.is_empty() => Some(
+            cg::FunctionArgumentDefault::Literal(cg::DefaultLiteral::EmptyList),
+        ),
+        ast::Expr::Map { entries } if entries.is_empty() => Some(
+            cg::FunctionArgumentDefault::Literal(cg::DefaultLiteral::EmptyMap),
+        ),
+        _ => Some(cg::FunctionArgumentDefault::Expression {
+            source: Some(defaults.exprs.display_expr(default_ref.expr.0)),
+        }),
     }
 }
 
@@ -188,6 +211,10 @@ pub fn build_symbol_pool(db: &ProjectDatabase) -> SymbolPool {
                             name: param.name.clone(),
                             docstring: None,
                             ty,
+                            default: lower_codegen_default(
+                                param.default.as_ref(),
+                                &method.defaults,
+                            ),
                         })
                     })
                     .collect();
@@ -352,6 +379,7 @@ pub fn build_symbol_pool(db: &ProjectDatabase) -> SymbolPool {
                         name: param.name.clone(),
                         docstring: None,
                         ty,
+                        default: lower_codegen_default(param.default.as_ref(), &func.defaults),
                     })
                 })
                 .collect();
@@ -531,7 +559,14 @@ fn convert_tir_leaf(
         TirTy::Function { params, ret, .. } => cg::Ty::Callable {
             params: params
                 .iter()
-                .map(|param| convert_tir_to_codegen_ty(&param.ty, alias_map, recursive_aliases))
+                .map(|param| cg::CallableParam {
+                    name: param.name.clone(),
+                    ty: convert_tir_to_codegen_ty(&param.ty, alias_map, recursive_aliases),
+                    mode: match param.mode {
+                        FunctionParamMode::Required => cg::CodegenFunctionParamMode::Required,
+                        FunctionParamMode::Optional => cg::CodegenFunctionParamMode::Optional,
+                    },
+                })
                 .collect(),
             ret: Box::new(convert_tir_to_codegen_ty(ret, alias_map, recursive_aliases)),
         },
@@ -734,6 +769,61 @@ mod tests {
                 "{expected} must be a Function symbol",
             );
         }
+    }
+
+    #[test]
+    fn test_function_defaults_populate_codegen_metadata() {
+        let root = Path::new("/tmp/bep033_codegen_defaults");
+        let mut db = ProjectDatabase::new();
+        db.set_project_root(root);
+        db.add_or_update_file(
+            root.join("main.baml").as_path(),
+            r##"
+function default_filter() -> string { "none" }
+
+function Search(
+  query: string,
+  max_results: int = 10,
+  filter: string = default_filter(),
+  tags: string[] = [],
+  fallback: string? = null
+) -> string {
+  client "openai/gpt-4o"
+  prompt #"Search for {{query}}"#
+}
+"##,
+        );
+
+        let pool = build_symbol_pool(&db);
+        let key = pool
+            .keys()
+            .find(|k| k.name.as_str() == "Search")
+            .expect("Search function missing from pool");
+        let Some(cg::Symbol::Function(function)) = pool.get(key) else {
+            panic!("Search must be a Function");
+        };
+
+        assert_eq!(function.arguments[0].default, None);
+        assert_eq!(
+            function.arguments[1].default,
+            Some(cg::FunctionArgumentDefault::Literal(
+                cg::DefaultLiteral::Scalar(baml_db::Literal::Int(10))
+            ))
+        );
+        assert!(matches!(
+            function.arguments[2].default,
+            Some(cg::FunctionArgumentDefault::Expression { .. })
+        ));
+        assert_eq!(
+            function.arguments[3].default,
+            Some(cg::FunctionArgumentDefault::Literal(
+                cg::DefaultLiteral::EmptyList
+            ))
+        );
+        assert_eq!(
+            function.arguments[4].default,
+            Some(cg::FunctionArgumentDefault::Null)
+        );
     }
 
     /// Verifies that user-package classes with static and instance methods

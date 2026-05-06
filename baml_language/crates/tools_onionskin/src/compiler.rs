@@ -2165,8 +2165,12 @@ impl CompilerRunner {
                             let params: Vec<String> = sig
                                 .params
                                 .iter()
-                                .map(|(pname, ptype)| {
-                                    format!("{}: {}", pname, hir2_type_expr_to_string(ptype))
+                                .map(|param| {
+                                    format!(
+                                        "{}: {}",
+                                        param.name,
+                                        hir2_type_expr_to_string(&param.ty)
+                                    )
                                 })
                                 .collect();
                             let ret = sig
@@ -2740,8 +2744,8 @@ impl CompilerRunner {
                     let params: Vec<String> = sig
                         .params
                         .iter()
-                        .map(|(pname, ptype)| {
-                            format!("{}: {}", pname, hir2_type_expr_to_string(ptype))
+                        .map(|param| {
+                            format!("{}: {}", param.name, hir2_type_expr_to_string(&param.ty))
                         })
                         .collect();
                     let ret = sig
@@ -4921,6 +4925,7 @@ fn format_vm_value(value: &bex_vm_types::Value, vm: &bex_vm::BexVm) -> String {
     use bex_vm_types::{Object, Value};
 
     match value {
+        Value::OmittedArg => "<omitted>".to_string(),
         Value::Null => "null".to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => bex_vm_types::format_float(*f),

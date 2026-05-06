@@ -759,7 +759,7 @@ impl RunArgs {
                         && let Ok(params) = engine.function_params(func_name)
                     {
                         let param_names: Vec<String> =
-                            params.iter().map(|(n, _)| (*n).to_string()).collect();
+                            params.iter().map(|(n, _, _)| (*n).to_string()).collect();
                         let flag_keys = extract_flag_keys(&expansion.extra_args);
                         for flag in flag_keys.iter().filter(|k| !param_names.contains(k)) {
                             errors.push(Self::script_error(

@@ -36,6 +36,25 @@ def test_import_surface():
     assert callable(get_runtime)
 
 
+def test_factory_keyword_only_omission_contract():
+    from baml.baml_core import UNSET, _build_kwargs
+
+    assert _build_kwargs(("cats",), {"max_results": 5}, ["query", "max_results"], 1) == {
+        "query": "cats",
+        "max_results": 5,
+    }
+    assert _build_kwargs(("cats",), {"max_results": UNSET}, ["query", "max_results"], 1) == {
+        "query": "cats",
+    }
+    assert _build_kwargs(("cats",), {"max_results": None}, ["query", "max_results"], 1) == {
+        "query": "cats",
+        "max_results": None,
+    }
+
+    with pytest.raises(TypeError):
+        _build_kwargs(("cats", 5), {}, ["query", "max_results"], 1)
+
+
 def test_factory_roundtrip_sync():
     """Dict-in call: Rust Map→Instance coercion still works; the outbound
     class_value gets decoded through _resolve_type into a typed MyLorem."""
