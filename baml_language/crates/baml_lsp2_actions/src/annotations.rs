@@ -223,9 +223,9 @@ pub fn annotations(db: &dyn Db, file: SourceFile) -> Vec<InlineAnnotation> {
                 continue;
             }
 
-            for (arg, (param_name, _param_ty)) in args.iter().zip(params.iter()) {
+            for (arg, param) in args.iter().zip(params.iter()) {
                 // Only emit hints for named parameters.
-                let Some(name) = param_name else {
+                let Some(name) = &param.name else {
                     continue;
                 };
 

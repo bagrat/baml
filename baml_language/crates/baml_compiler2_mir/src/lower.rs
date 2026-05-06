@@ -185,7 +185,7 @@ pub fn convert_tir2_ty(ty: &Tir2Ty, resolved: &ResolvedAliases) -> Ty {
         } => Ty::Function {
             params: params
                 .iter()
-                .map(|(_, t)| convert_tir2_ty(t, resolved))
+                .map(|param| convert_tir2_ty(&param.ty, resolved))
                 .collect(),
             ret: Box::new(convert_tir2_ty(ret, resolved)),
             throws: Box::new(convert_tir2_ty(throws, resolved)),
@@ -1234,9 +1234,9 @@ impl LoweringContext<'_> {
         // Parameter locals _1..=_n
         // For `self` with no annotation, look up the TIR-inferred parameter type
         // which correctly resolves to the enclosing class type.
-        for (param_idx, (param_name, param_te)) in sig.params.iter().enumerate() {
-            let param_ty = if param_name.as_str() == "self"
-                && matches!(param_te, baml_compiler2_ast::TypeExpr::Unknown { .. })
+        for (param_idx, param) in sig.params.iter().enumerate() {
+            let param_ty = if param.name.as_str() == "self"
+                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
             {
                 // self parameter: TIR resolves this via enclosing class lookup.
                 // Read the same resolution here.
@@ -1263,7 +1263,7 @@ impl LoweringContext<'_> {
                 let mut diags = Vec::new();
                 let tir_ty = lower_type_expr_in_ns(
                     self.db,
-                    param_te,
+                    &param.ty,
                     pkg_items,
                     &pkg_info.namespace_path,
                     &[],
@@ -1273,8 +1273,8 @@ impl LoweringContext<'_> {
             };
             let local = self
                 .builder
-                .declare_local(Some(param_name.clone()), param_ty, None, false);
-            self.locals.insert(param_name.clone(), local);
+                .declare_local(Some(param.name.clone()), param_ty, None, false);
+            self.locals.insert(param.name.clone(), local);
             self.binding_locals
                 .insert(BindingId::parameter(self.current_scope, param_idx), local);
         }
@@ -2749,7 +2749,7 @@ impl LoweringContext<'_> {
                                     baml_compiler2_ppir::function_signature(self.db, *func_loc);
                                 sig.params
                                     .first()
-                                    .is_some_and(|(name, _)| name.as_str() == "self")
+                                    .is_some_and(|param| param.name.as_str() == "self")
                             }
                             _ => false,
                         })

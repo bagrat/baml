@@ -188,10 +188,12 @@ pub fn display_ty(ty: &Ty) -> String {
         } => {
             let ps: Vec<String> = params
                 .iter()
-                .map(|(name, ty)| {
-                    name.as_ref()
-                        .map(|n| format!("{}: {}", n, display_ty(ty)))
-                        .unwrap_or_else(|| display_ty(ty))
+                .map(|param| {
+                    param
+                        .name
+                        .as_ref()
+                        .map(|n| format!("{}: {}", n, display_ty(&param.ty)))
+                        .unwrap_or_else(|| display_ty(&param.ty))
                 })
                 .collect();
             format!(

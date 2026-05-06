@@ -560,7 +560,11 @@ pub fn function_signature<'db>(
                 .as_ref()
                 .map(|te| te.expr.clone())
                 .unwrap_or(ast::TypeExpr::Unknown { attrs: vec![] });
-            (p.name.clone(), type_expr)
+            baml_compiler2_hir::signature::SignatureParam {
+                name: p.name.clone(),
+                ty: type_expr,
+                default: p.default.clone(),
+            }
         })
         .collect();
 
@@ -604,7 +608,11 @@ pub fn elaborated_function_signature<'db>(
                 .as_ref()
                 .map(|te| te.expr.clone())
                 .unwrap_or(ast::TypeExpr::Unknown { attrs: vec![] });
-            (p.name.clone(), type_expr)
+            baml_compiler2_hir::signature::SignatureParam {
+                name: p.name.clone(),
+                ty: type_expr,
+                default: p.default.clone(),
+            }
         })
         .collect();
 

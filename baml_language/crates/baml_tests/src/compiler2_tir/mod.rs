@@ -159,7 +159,13 @@ pub(crate) mod support {
             Expr::Unary { op, expr: inner } => format!("{op:?} {}", expr_desc(*inner, body)),
             Expr::Call { callee, args } => {
                 let callee_str = expr_desc(*callee, body);
-                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
+                let arg_strs: Vec<String> = args
+                    .iter()
+                    .map(|a| match &a.label {
+                        Some(label) => format!("{label} = {}", expr_desc(a.expr, body)),
+                        None => expr_desc(a.expr, body),
+                    })
+                    .collect();
                 format!("{callee_str}({})", arg_strs.join(", "))
             }
             Expr::Object {
@@ -206,7 +212,13 @@ pub(crate) mod support {
             }
             Expr::OptionalCall { callee, args } => {
                 let callee_str = expr_desc(*callee, body);
-                let args_str: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
+                let args_str: Vec<String> = args
+                    .iter()
+                    .map(|a| match &a.label {
+                        Some(label) => format!("{label} = {}", expr_desc(a.expr, body)),
+                        None => expr_desc(a.expr, body),
+                    })
+                    .collect();
                 format!("{}?.({})", callee_str, args_str.join(", "))
             }
             Expr::OptionalChain { expr } => expr_desc(*expr, body),
@@ -219,10 +231,11 @@ pub(crate) mod support {
             .params
             .iter()
             .map(|p| {
+                let optional_marker = if p.default.is_some() { "?" } else { "" };
                 if let Some(ref te) = p.type_expr {
-                    format!("{}: {}", p.name, te.expr)
+                    format!("{}{optional_marker}: {}", p.name, te.expr)
                 } else {
-                    p.name.to_string()
+                    format!("{}{optional_marker}", p.name)
                 }
             })
             .collect();
@@ -273,10 +286,11 @@ pub(crate) mod support {
             .params
             .iter()
             .map(|p| {
+                let optional_marker = if p.default.is_some() { "?" } else { "" };
                 if let Some(ref te) = p.type_expr {
-                    format!("{}: {}", p.name, qualify(&te.expr))
+                    format!("{}{optional_marker}: {}", p.name, qualify(&te.expr))
                 } else {
-                    p.name.to_string()
+                    format!("{}{optional_marker}", p.name)
                 }
             })
             .collect();
@@ -314,7 +328,13 @@ pub(crate) mod support {
         let expr = &body.exprs[expr_id];
         if let Expr::Call { callee, args } = expr {
             let callee_str = expr_desc(*callee, body);
-            let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
+            let arg_strs: Vec<String> = args
+                .iter()
+                .map(|a| match &a.label {
+                    Some(label) => format!("{label} = {}", expr_desc(a.expr, body)),
+                    None => expr_desc(a.expr, body),
+                })
+                .collect();
             let type_params = if let Some(callee_ty) = inference.expression_type(*callee) {
                 collect_typevars(callee_ty)
             } else {
@@ -439,7 +459,13 @@ pub(crate) mod support {
             Expr::Call { callee, args } => {
                 // Show type params at call site when callee has TypeVars
                 let callee_desc = expr_desc(*callee, body);
-                let arg_strs: Vec<String> = args.iter().map(|a| expr_desc(a.expr, body)).collect();
+                let arg_strs: Vec<String> = args
+                    .iter()
+                    .map(|a| match &a.label {
+                        Some(label) => format!("{label} = {}", expr_desc(a.expr, body)),
+                        None => expr_desc(a.expr, body),
+                    })
+                    .collect();
                 let type_params = if let Some(callee_ty) = inference.expression_type(*callee) {
                     collect_typevars(callee_ty)
                 } else {
@@ -642,8 +668,8 @@ pub(crate) mod support {
                 throws,
                 ..
             } => {
-                for (_, p) in params {
-                    collect_typevars_inner(p, out);
+                for param in params {
+                    collect_typevars_inner(&param.ty, out);
                 }
                 collect_typevars_inner(ret, out);
                 collect_typevars_inner(throws, out);
@@ -984,10 +1010,12 @@ pub(crate) mod support {
                         let params: Vec<String> = sig
                             .params
                             .iter()
-                            .map(|(pname, ptype)| {
-                                let ty = if pname.as_str() == "self"
-                                    && matches!(ptype, baml_compiler2_ast::TypeExpr::Unknown { .. })
-                                {
+                            .map(|param| {
+                                let ty = if param.name.as_str() == "self"
+                                    && matches!(
+                                        param.ty,
+                                        baml_compiler2_ast::TypeExpr::Unknown { .. }
+                                    ) {
                                     enclosing_class_ty.clone().unwrap_or(
                                         baml_compiler2_tir::ty::Ty::Unknown {
                                             attr: Default::default(),
@@ -995,9 +1023,13 @@ pub(crate) mod support {
                                     )
                                 } else {
                                     let mut diags = Vec::new();
-                                    lower_type_expr_in_ns(db, ptype, pkg_items, ns, gp, &mut diags)
+                                    lower_type_expr_in_ns(
+                                        db, &param.ty, pkg_items, ns, gp, &mut diags,
+                                    )
                                 };
-                                format!("{}: {}", pname, ty)
+                                let optional_marker =
+                                    if param.default.is_some() { "?" } else { "" };
+                                format!("{}{optional_marker}: {}", param.name, ty)
                             })
                             .collect();
                         let ret = sig
@@ -1176,9 +1208,11 @@ pub(crate) mod support {
                             p.name
                                 .as_ref()
                                 .map(|n| {
+                                    let optional_marker = if p.optional { "?" } else { "" };
                                     format!(
-                                        "{}: {}",
+                                        "{}{}: {}",
                                         n.as_str(),
+                                        optional_marker,
                                         type_expr_to_string_hir(
                                             &p.ty,
                                             pkg_prefix,
@@ -1362,7 +1396,15 @@ pub(crate) mod support {
                     let callee_str = expr_desc_hir(*callee, body, prefix, local_type_names);
                     let arg_strs: Vec<String> = args
                         .iter()
-                        .map(|a| expr_desc_hir(a.expr, body, prefix, local_type_names))
+                        .map(|a| match &a.label {
+                            Some(label) => {
+                                format!(
+                                    "{label} = {}",
+                                    expr_desc_hir(a.expr, body, prefix, local_type_names)
+                                )
+                            }
+                            None => expr_desc_hir(a.expr, body, prefix, local_type_names),
+                        })
                         .collect();
                     format!("{callee_str}({})", arg_strs.join(", "))
                 }
@@ -1435,7 +1477,15 @@ pub(crate) mod support {
                     let callee_str = expr_desc_hir(*callee, body, prefix, local_type_names);
                     let arg_strs: Vec<String> = args
                         .iter()
-                        .map(|a| expr_desc_hir(a.expr, body, prefix, local_type_names))
+                        .map(|a| match &a.label {
+                            Some(label) => {
+                                format!(
+                                    "{label} = {}",
+                                    expr_desc_hir(a.expr, body, prefix, local_type_names)
+                                )
+                            }
+                            None => expr_desc_hir(a.expr, body, prefix, local_type_names),
+                        })
                         .collect();
                     format!("{callee_str}?.({})", arg_strs.join(", "))
                 }
@@ -1621,12 +1671,13 @@ pub(crate) mod support {
                 .params
                 .iter()
                 .map(|p| {
+                    let optional_marker = if p.default.is_some() { "?" } else { "" };
                     let ty = p
                         .type_expr
                         .as_ref()
                         .map(|te| type_expr_to_string_hir(&te.expr, &prefix, &local_type_names))
                         .unwrap_or_else(|| "?".into());
-                    format!("{}: {}", p.name, ty)
+                    format!("{}{optional_marker}: {}", p.name, ty)
                 })
                 .collect();
             let ret = func

@@ -1081,7 +1081,7 @@ mod tests {
             vec![Name::new("__effect_param_0")]
         );
         assert_eq!(
-            sig.params[0].1.to_string(),
+            sig.params[0].ty.to_string(),
             "(value: int) -> string throws __effect_param_0"
         );
     }
@@ -1097,7 +1097,7 @@ mod tests {
         let sig = elaborated_function_signature(&db, find_function_loc(&db, file, "use_alias"));
 
         assert!(sig.synthetic_effect_params.is_empty());
-        assert_eq!(sig.params[0].1.to_string(), "Handler");
+        assert_eq!(sig.params[0].ty.to_string(), "Handler");
     }
 
     #[test]
@@ -1115,7 +1115,7 @@ mod tests {
             vec![Name::new("__effect_param_0")]
         );
         assert_eq!(
-            sig.params[0].1.to_string(),
+            sig.params[0].ty.to_string(),
             "((value: int) -> string throws never) -> string throws __effect_param_0"
         );
     }
@@ -1195,7 +1195,7 @@ mod tests {
             vec![Name::new("__effect_param_0")]
         );
         assert_eq!(
-            sig.params[0].1.to_string(),
+            sig.params[0].ty.to_string(),
             "(value: T) -> string throws __effect_param_0"
         );
     }

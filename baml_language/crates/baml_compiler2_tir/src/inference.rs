@@ -140,8 +140,27 @@ pub struct ScopeInference<'db> {
     /// Populated for lambda scopes so LSP can resolve unannotated lambda
     /// parameter types (e.g. `items.map((item) -> { item. })`).
     param_types: Vec<(Name, Ty)>,
+    /// Full parameter binding plan for checked calls.
+    call_plans: FxHashMap<ExprId, CallPlan>,
     /// Diagnostics and other rare data. Heap-allocated only when non-empty.
     extra: Option<Box<ScopeInferenceExtra<'db>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallPlan {
+    pub bindings: Vec<ParamBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamBinding {
+    Provided {
+        param_index: usize,
+        arg: ExprId,
+    },
+    OmittedDefault {
+        param_index: usize,
+        param_name: Name,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +211,11 @@ impl<'db> ScopeInference<'db> {
     /// Look up the type of a parameter by index.
     pub fn param_type(&self, param_idx: usize) -> Option<&Ty> {
         self.param_types.get(param_idx).map(|(_, ty)| ty)
+    }
+
+    /// Look up the full argument binding plan for a call expression.
+    pub fn call_plan(&self, expr_id: ExprId) -> Option<&CallPlan> {
+        self.call_plans.get(&expr_id)
     }
 
     /// Iterate over all (`ExprId`, Ty) pairs for expressions in this scope.
@@ -341,6 +365,7 @@ fn infer_scope_types_cycle_initial<'db>(
         path_member_resolutions: FxHashMap::default(),
         nested_lambda_types: FxHashMap::default(),
         param_types: Vec::new(),
+        call_plans: FxHashMap::default(),
         extra: None,
     }
 }
@@ -479,9 +504,9 @@ pub fn infer_scope_types<'db>(
                         let sig_sm = baml_compiler2_ppir::elaborated_function_signature_source_map(
                             db, func_loc,
                         );
-                        for (i, (param_name, param_te)) in sig.params.iter().enumerate() {
-                            let param_ty = if param_name.as_str() == "self"
-                                && matches!(param_te, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                        for (i, param) in sig.params.iter().enumerate() {
+                            let param_ty = if param.name.as_str() == "self"
+                                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
                             {
                                 // `self` parameter with no type annotation — infer from enclosing class
                                 enclosing_class_name
@@ -503,7 +528,7 @@ pub fn infer_scope_types<'db>(
                                 let mut param_diags = Vec::new();
                                 let ty = crate::lower_type_expr::lower_type_expr_in_ns(
                                     db,
-                                    param_te,
+                                    &param.ty,
                                     pkg_items,
                                     &pkg_info.namespace_path,
                                     &generic_params,
@@ -523,9 +548,16 @@ pub fn infer_scope_types<'db>(
                                 }
                                 ty
                             };
-                            builder.add_local(param_name.clone(), param_ty.clone());
-                            builder.param_types.push((param_name.clone(), param_ty));
+                            builder.add_local(param.name.clone(), param_ty.clone());
+                            builder.param_types.push((param.name.clone(), param_ty));
                         }
+
+                        let param_types = builder.param_types.clone();
+                        builder.check_function_parameter_defaults(
+                            &func_data.params,
+                            &func_data.defaults,
+                            &param_types,
+                        );
 
                         // Check root expression against declared return type
                         if let Some(root_expr) = expr_body.root_expr {
@@ -712,7 +744,7 @@ pub fn infer_scope_types<'db>(
                                                 contextual_param_tys
                                                     .as_ref()
                                                     .and_then(|pts| pts.get(i))
-                                                    .map(|(_, ty)| ty.clone())
+                                                    .map(|param| param.ty.clone())
                                             })
                                             .unwrap_or(Ty::Unknown {
                                                 attr: TyAttr::default(),
@@ -783,7 +815,7 @@ pub fn infer_scope_types<'db>(
                                                 contextual_param_tys
                                                     .as_ref()
                                                     .and_then(|pts| pts.get(i))
-                                                    .map(|(_, ty)| ty.clone())
+                                                    .map(|param| param.ty.clone())
                                             })
                                             .unwrap_or(Ty::Unknown {
                                                 attr: TyAttr::default(),
@@ -845,6 +877,7 @@ pub fn infer_scope_types<'db>(
         path_root_types,
         path_member_resolutions,
         param_types,
+        call_plans,
         nested_lambda_types,
     ) = builder.finish();
 
@@ -864,6 +897,7 @@ pub fn infer_scope_types<'db>(
         path_member_resolutions,
         nested_lambda_types,
         param_types,
+        call_plans,
         extra,
     }
 }

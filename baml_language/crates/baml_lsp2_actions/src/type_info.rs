@@ -246,10 +246,10 @@ pub fn type_info_for_definition(db: &dyn Db, def: Definition<'_>) -> TypeInfo {
                 let params = sig
                     .params
                     .iter()
-                    .map(|(param_name, type_expr)| {
+                    .map(|param| {
                         (
-                            param_name.as_str().to_string(),
-                            utils::display_type_expr(type_expr),
+                            param.name.as_str().to_string(),
+                            utils::display_type_expr(&param.ty),
                         )
                     })
                     .collect();
@@ -519,7 +519,7 @@ fn local_type_info(
             let ty_str = sig
                 .params
                 .get(param_idx)
-                .map(|(_, te)| utils::display_type_expr(te))
+                .map(|param| utils::display_type_expr(&param.ty))
                 .unwrap_or_else(|| "unknown".to_string());
             Some(TypeInfo::LocalVar {
                 name: name.as_str().to_string(),

@@ -12,7 +12,7 @@ use baml_compiler2_ast::{FunctionTypeParam, TypeExpr};
 use rustc_hash::FxHashSet;
 use text_size::TextRange;
 
-use crate::loc::FunctionLoc;
+use crate::{item_tree::DefaultExprRef, loc::FunctionLoc};
 
 /// Compiler2 function signature — param names + unresolved `TypeExpr`.
 ///
@@ -23,11 +23,18 @@ use crate::loc::FunctionLoc;
 pub struct FunctionSignature {
     pub name: baml_base::Name,
     /// Parameter names paired with their unresolved type expressions.
-    pub params: Vec<(baml_base::Name, TypeExpr)>,
+    pub params: Vec<SignatureParam>,
     /// Return type (None if omitted).
     pub return_type: Option<TypeExpr>,
     /// Declared throws contract type (None if omitted).
     pub throws: Option<TypeExpr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureParam {
+    pub name: Name,
+    pub ty: TypeExpr,
+    pub default: Option<DefaultExprRef>,
 }
 
 /// Canonical callable-signature view used by TIR.
@@ -44,7 +51,7 @@ pub struct ElaboratedFunctionSignature {
     pub name: Name,
     pub user_generic_params: Vec<Name>,
     pub synthetic_effect_params: Vec<Name>,
-    pub params: Vec<(Name, TypeExpr)>,
+    pub params: Vec<SignatureParam>,
     pub return_type: Option<TypeExpr>,
     pub throws: Option<TypeExpr>,
 }
@@ -87,7 +94,11 @@ fn function_signature_with_source_map<'db>(
                 .as_ref()
                 .map(|te| te.expr.clone())
                 .unwrap_or(TypeExpr::Unknown { attrs: vec![] });
-            (p.name.clone(), type_expr)
+            SignatureParam {
+                name: p.name.clone(),
+                ty: type_expr,
+                default: p.default.clone(),
+            }
         })
         .collect();
 
@@ -296,7 +307,7 @@ pub fn elaborate_function_signature_parts(
     name: Name,
     user_generic_params: Vec<Name>,
     reserved_effect_param_names: &[Name],
-    params: Vec<(Name, TypeExpr)>,
+    params: Vec<SignatureParam>,
     return_type: Option<TypeExpr>,
     throws: Option<TypeExpr>,
 ) -> ElaboratedFunctionSignature {
@@ -306,8 +317,8 @@ pub fn elaborate_function_signature_parts(
     let mut synthetic_effect_params = Vec::new();
     let params = params
         .into_iter()
-        .map(|(param_name, param_ty)| {
-            let elaborated = match param_ty {
+        .map(|param| {
+            let elaborated = match param.ty {
                 TypeExpr::Function {
                     params,
                     ret,
@@ -320,7 +331,11 @@ pub fn elaborate_function_signature_parts(
                 }
                 other => fill_omitted_nested_throws_with_never(other),
             };
-            (param_name, elaborated)
+            SignatureParam {
+                name: param.name,
+                ty: elaborated,
+                default: param.default,
+            }
         })
         .collect();
     let return_type = return_type.map(|return_type| match return_type {
@@ -378,7 +393,11 @@ fn elaborated_function_signature_with_source_map<'db>(
                 .as_ref()
                 .map(|te| te.expr.clone())
                 .unwrap_or(TypeExpr::Unknown { attrs: vec![] });
-            (p.name.clone(), type_expr)
+            SignatureParam {
+                name: p.name.clone(),
+                ty: type_expr,
+                default: p.default.clone(),
+            }
         })
         .collect();
 

@@ -193,11 +193,11 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
         }
 
         // Check parameter types — use the type_expr span, not the whole param span.
-        for (i, (_name, te)) in sig.params.iter().enumerate() {
+        for (i, param) in sig.params.iter().enumerate() {
             type_errors.clear();
             baml_compiler2_tir::lower_type_expr::lower_type_expr_in_ns(
                 db,
-                te,
+                &param.ty,
                 pkg_items,
                 &pkg_info.namespace_path,
                 &generic_params,
@@ -293,7 +293,15 @@ fn tir_type_error_to_diagnostic_id(
         TirTypeError::InvalidBinaryOp { .. } => DiagnosticId::InvalidOperator,
         TirTypeError::InvalidUnaryOp { .. } => DiagnosticId::InvalidOperator,
         TirTypeError::UnresolvedType { .. } => DiagnosticId::UnknownType,
-        TirTypeError::ArgumentCountMismatch { .. } => DiagnosticId::ArgumentCountMismatch,
+        TirTypeError::ArgumentCountMismatch { .. }
+        | TirTypeError::PositionalArgumentAfterNamed
+        | TirTypeError::DuplicateNamedArgument { .. }
+        | TirTypeError::UnknownNamedArgument { .. }
+        | TirTypeError::DefaultedParamPassedPositionally { .. }
+        | TirTypeError::MissingRequiredArgument { .. } => DiagnosticId::ArgumentCountMismatch,
+        TirTypeError::RequiredParamAfterDefault { .. }
+        | TirTypeError::SelfParamDefault
+        | TirTypeError::DefaultParamForwardReference { .. } => DiagnosticId::TypeMismatch,
         TirTypeError::MissingReturn { .. } => DiagnosticId::MissingReturnExpression,
         TirTypeError::AliasCycle { .. } => DiagnosticId::AliasCycle,
         TirTypeError::ClassCycle { .. } => DiagnosticId::ClassCycle,

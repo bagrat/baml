@@ -73,11 +73,11 @@ fn signature_cycle_initial_callable_throws<'db>(
     generic_params.extend(sig.synthetic_effect_params.iter().cloned());
 
     let mut facts = BTreeSet::new();
-    for (_, param_ty) in &sig.params {
+    for param in &sig.params {
         let mut diags = Vec::new();
         let lowered = lower_type_expr_in_ns(
             db,
-            param_ty,
+            &param.ty,
             pkg_items,
             &pkg_info.namespace_path,
             &generic_params,
@@ -281,14 +281,14 @@ pub(crate) fn instantiated_callee_throws(
     };
 
     let mut bindings: FxHashMap<Name, Ty> = FxHashMap::default();
-    for ((_, param_ty), arg_expr_id) in effective_params.iter().zip(args.iter()) {
+    for (param, arg_expr_id) in effective_params.iter().zip(args.iter()) {
         let arg_ty = inference
             .expression_type(*arg_expr_id)
             .cloned()
             .unwrap_or(Ty::Unknown {
                 attr: TyAttr::default(),
             });
-        crate::generics::infer_bindings_allow_typevars(param_ty, &arg_ty, &mut bindings);
+        crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
     }
 
     Some(crate::generics::substitute_ty(&throws, &bindings))

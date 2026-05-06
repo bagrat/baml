@@ -8,7 +8,9 @@ use baml_compiler2_hir::{
 
 use crate::{
     infer_context::TirTypeError,
-    ty::{Freshness, PrimitiveType, QualifiedTypeName, Ty, TyAttr},
+    ty::{
+        Freshness, FunctionParamMode, FunctionParamTy, PrimitiveType, QualifiedTypeName, Ty, TyAttr,
+    },
 };
 
 /// Resolve an AST `TypeExpr` to a `Ty` using package-level name resolution.
@@ -349,18 +351,21 @@ pub fn lower_type_expr_in_ns(
         } => Ty::Function {
             params: params
                 .iter()
-                .map(|p| {
-                    (
-                        p.name.clone(),
-                        lower_type_expr_in_ns(
-                            db,
-                            &p.ty,
-                            package_items,
-                            ns_context,
-                            generic_params,
-                            diagnostics,
-                        ),
-                    )
+                .map(|p| FunctionParamTy {
+                    name: p.name.clone(),
+                    ty: lower_type_expr_in_ns(
+                        db,
+                        &p.ty,
+                        package_items,
+                        ns_context,
+                        generic_params,
+                        diagnostics,
+                    ),
+                    mode: if p.optional {
+                        FunctionParamMode::Optional
+                    } else {
+                        FunctionParamMode::Required
+                    },
                 })
                 .collect(),
             ret: Box::new(lower_type_expr_in_ns(

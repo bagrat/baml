@@ -54,7 +54,13 @@ fn format_function_signature(db: &dyn Db, func_loc: FunctionLoc<'_>) -> String {
     let params: Vec<String> = sig
         .params
         .iter()
-        .map(|(name, te)| format!("{}: {}", name.as_str(), utils::display_type_expr(te)))
+        .map(|param| {
+            format!(
+                "{}: {}",
+                param.name.as_str(),
+                utils::display_type_expr(&param.ty)
+            )
+        })
         .collect();
     let ret = sig
         .return_type
@@ -904,14 +910,14 @@ fn local_variable_ty(
                     let func_loc =
                         baml_compiler2_hir::loc::FunctionLoc::new(db, file, *func_local_id);
                     let sig = baml_compiler2_hir::signature::function_signature(db, func_loc);
-                    sig.params.get(param_idx).map(|(_, te)| {
+                    sig.params.get(param_idx).map(|param| {
                         let pkg_info = baml_compiler2_hir::file_package::file_package(db, file);
                         let pkg_id = PackageId::new(db, pkg_info.package);
                         let pkg = package_items(db, pkg_id);
                         let mut diags = Vec::new();
                         baml_compiler2_tir::lower_type_expr::lower_type_expr(
                             db,
-                            te,
+                            &param.ty,
                             pkg,
                             &[],
                             &mut diags,

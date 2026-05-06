@@ -33,7 +33,7 @@ use crate::{
     },
     package_interface::PackageResolutionContext,
     throws_analysis::ThrowsAnalysisContext,
-    ty::{Freshness, PrimitiveType, Ty, TyAttr},
+    ty::{Freshness, FunctionParamMode, FunctionParamTy, PrimitiveType, Ty, TyAttr},
 };
 
 /// Format an f64 as a string suitable for a float literal.
@@ -189,6 +189,7 @@ struct CheckedCallInner {
 struct CallContext<'a> {
     expr_id: ExprId,
     args: &'a [ExprId],
+    call_args: Option<&'a [ast::CallArg]>,
     body: &'a ExprBody,
     expected: &'a Ty,
 }
@@ -305,6 +306,8 @@ pub struct TypeInferenceBuilder<'db> {
     /// Parameter types for this scope (populated for lambda/function scopes).
     /// Used by LSP to resolve lambda parameter types.
     pub param_types: Vec<(Name, Ty)>,
+    /// Full parameter binding plans for checked call expressions.
+    pub call_plans: FxHashMap<ExprId, crate::inference::CallPlan>,
     /// Accumulates `FileScopeId → Ty::Function` for every lambda expression
     /// encountered during inline body inference (including nested lambdas).
     /// NOT saved/restored by `infer_lambda_body`, so types from arbitrarily
@@ -493,6 +496,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             path_root_types: FxHashMap::default(),
             path_member_resolutions: FxHashMap::default(),
             param_types: Vec::new(),
+            call_plans: FxHashMap::default(),
             nested_lambda_types: FxHashMap::default(),
             lambda_effective_throws: FxHashMap::default(),
         }
@@ -523,6 +527,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         FxHashMap<ExprId, Ty>,
         FxHashMap<ExprId, Vec<crate::inference::MemberResolution<'db>>>,
         Vec<(Name, Ty)>,
+        FxHashMap<ExprId, crate::inference::CallPlan>,
         FxHashMap<FileScopeId, Ty>,
     ) {
         let diagnostics = self.context.finish();
@@ -536,6 +541,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             self.path_root_types,
             self.path_member_resolutions,
             self.param_types,
+            self.call_plans,
             self.nested_lambda_types,
         )
     }
@@ -810,11 +816,12 @@ impl<'db> TypeInferenceBuilder<'db> {
                     params.as_slice()
                 };
 
-                for (index, (param_name, param_ty)) in effective_params.iter().enumerate() {
-                    if !self.function_throws_exactly_missing_effect(param_ty, missing_effect_fact) {
+                for (index, param) in effective_params.iter().enumerate() {
+                    if !self.function_throws_exactly_missing_effect(&param.ty, missing_effect_fact)
+                    {
                         continue;
                     }
-                    let Some(callback_name) = param_name.clone() else {
+                    let Some(callback_name) = param.name.clone() else {
                         continue;
                     };
                     let callback_value_expr = arg_exprs.get(index).copied();
@@ -990,6 +997,327 @@ impl<'db> TypeInferenceBuilder<'db> {
         }
     }
 
+    fn bind_call_args<'a>(
+        &mut self,
+        expr_id: ExprId,
+        effective_params: &'a [FunctionParamTy],
+        args: &[ExprId],
+        call_args: Option<&[ast::CallArg]>,
+        body: &ExprBody,
+    ) -> Vec<(&'a FunctionParamTy, ExprId)> {
+        let mut bindings: Vec<Option<ExprId>> = vec![None; effective_params.len()];
+        let mut provided_args = FxHashSet::default();
+        let mut name_to_index = FxHashMap::default();
+        for (index, param) in effective_params.iter().enumerate() {
+            if let Some(name) = &param.name {
+                name_to_index.insert(name.clone(), index);
+            }
+        }
+
+        let mut next_positional = 0usize;
+        let mut saw_named = false;
+        let has_named_args =
+            call_args.is_some_and(|call_args| call_args.iter().any(|arg| arg.label.is_some()));
+        for (arg_index, arg_expr) in args.iter().copied().enumerate() {
+            let label = call_args
+                .and_then(|call_args| call_args.get(arg_index))
+                .and_then(|arg| arg.label.as_ref());
+
+            if let Some(label) = label {
+                saw_named = true;
+                let Some(param_index) = name_to_index.get(label).copied() else {
+                    self.context.report_simple(
+                        TirTypeError::UnknownNamedArgument {
+                            name: label.clone(),
+                        },
+                        arg_expr,
+                    );
+                    continue;
+                };
+                if bindings[param_index].is_some() {
+                    self.context.report_simple(
+                        TirTypeError::DuplicateNamedArgument {
+                            name: label.clone(),
+                        },
+                        arg_expr,
+                    );
+                    continue;
+                }
+                bindings[param_index] = Some(arg_expr);
+                provided_args.insert(arg_expr);
+                continue;
+            }
+
+            if saw_named {
+                self.context
+                    .report_simple(TirTypeError::PositionalArgumentAfterNamed, arg_expr);
+                continue;
+            }
+
+            if next_positional >= effective_params.len() {
+                self.context.report_simple(
+                    TirTypeError::ArgumentCountMismatch {
+                        expected: effective_params.len(),
+                        got: args.len(),
+                    },
+                    expr_id,
+                );
+                continue;
+            }
+
+            let param = &effective_params[next_positional];
+            if param.is_optional() {
+                self.context.report_simple(
+                    TirTypeError::DefaultedParamPassedPositionally {
+                        name: param.name.clone().unwrap_or_else(|| Name::new("<unnamed>")),
+                    },
+                    arg_expr,
+                );
+            }
+            bindings[next_positional] = Some(arg_expr);
+            provided_args.insert(arg_expr);
+            next_positional += 1;
+        }
+
+        let required_count = effective_params
+            .iter()
+            .filter(|param| param.is_required())
+            .count();
+        let reported_positional_arity = !has_named_args && args.len() < required_count;
+        if reported_positional_arity {
+            self.context.report_simple(
+                TirTypeError::ArgumentCountMismatch {
+                    expected: required_count,
+                    got: args.len(),
+                },
+                expr_id,
+            );
+        }
+
+        for (param, binding) in effective_params.iter().zip(bindings.iter()) {
+            if param.is_required() && binding.is_none() {
+                if reported_positional_arity {
+                    continue;
+                }
+                self.context.report_simple(
+                    TirTypeError::MissingRequiredArgument {
+                        name: param.name.clone().unwrap_or_else(|| Name::new("<unnamed>")),
+                    },
+                    expr_id,
+                );
+            }
+        }
+
+        for arg in args {
+            if !provided_args.contains(arg) {
+                self.infer_expr(*arg, body);
+            }
+        }
+
+        let pairs: Vec<_> = effective_params
+            .iter()
+            .zip(bindings.iter())
+            .filter_map(|(param, arg)| arg.map(|arg| (param, arg)))
+            .collect();
+
+        let plan_bindings = effective_params
+            .iter()
+            .enumerate()
+            .filter_map(|(param_index, param)| match bindings[param_index] {
+                Some(arg) => Some(crate::inference::ParamBinding::Provided { param_index, arg }),
+                None if param.is_optional() => {
+                    Some(crate::inference::ParamBinding::OmittedDefault {
+                        param_index,
+                        param_name: param.name.clone().unwrap_or_else(|| Name::new("<unnamed>")),
+                    })
+                }
+                None => None,
+            })
+            .collect();
+        self.call_plans.insert(
+            expr_id,
+            crate::inference::CallPlan {
+                bindings: plan_bindings,
+            },
+        );
+
+        pairs
+    }
+
+    pub fn check_function_parameter_defaults(
+        &mut self,
+        params: &[baml_compiler2_hir::item_tree::FunctionParam],
+        defaults: &ast::FunctionDefaults,
+        param_types: &[(Name, Ty)],
+    ) {
+        let mut seen_default = false;
+        let saved_expressions = std::mem::take(&mut self.expressions);
+
+        for (index, param) in params.iter().enumerate() {
+            let Some(default_ref) = param.default.as_ref() else {
+                if seen_default {
+                    self.report_at_span(
+                        TirTypeError::RequiredParamAfterDefault {
+                            name: param.name.clone(),
+                        },
+                        param.span,
+                    );
+                }
+                continue;
+            };
+
+            seen_default = true;
+
+            let default_span = defaults.source_map.expr_span(default_ref.expr.0);
+
+            if param.name.as_str() == "self" {
+                self.report_at_span(TirTypeError::SelfParamDefault, default_span);
+            }
+
+            let expected_ty =
+                param_types
+                    .get(index)
+                    .map(|(_, ty)| ty.clone())
+                    .unwrap_or(Ty::Unknown {
+                        attr: TyAttr::default(),
+                    });
+            let got_ty = self.infer_expr(default_ref.expr.0, &defaults.exprs);
+            if !matches!(expected_ty, Ty::Unknown { .. } | Ty::Error { .. })
+                && !self.argument_matches_expected(&got_ty, &expected_ty)
+            {
+                self.report_at_span(
+                    TirTypeError::TypeMismatch {
+                        expected: expected_ty,
+                        got: got_ty,
+                    },
+                    default_span,
+                );
+            }
+
+            for later in params.iter().skip(index + 1) {
+                if self.expr_references_name(default_ref.expr.0, &defaults.exprs, &later.name) {
+                    self.report_at_span(
+                        TirTypeError::DefaultParamForwardReference {
+                            param: param.name.clone(),
+                            referenced: later.name.clone(),
+                        },
+                        default_span,
+                    );
+                }
+            }
+        }
+
+        self.expressions = saved_expressions;
+    }
+
+    fn expr_references_name(&self, expr_id: ExprId, body: &ExprBody, name: &Name) -> bool {
+        match &body.exprs[expr_id] {
+            Expr::Path(segments) => segments.first() == Some(name),
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr_references_name(*condition, body, name)
+                    || self.expr_references_name(*then_branch, body, name)
+                    || else_branch.is_some_and(|expr| self.expr_references_name(expr, body, name))
+            }
+            Expr::Match { scrutinee, .. } => self.expr_references_name(*scrutinee, body, name),
+            Expr::Catch { base, clauses } => {
+                self.expr_references_name(*base, body, name)
+                    || clauses
+                        .iter()
+                        .flat_map(|clause| clause.arms.iter())
+                        .any(|arm| {
+                            self.expr_references_name(body.catch_arms[*arm].body, body, name)
+                        })
+            }
+            Expr::Throw { value } | Expr::Unary { expr: value, .. } => {
+                self.expr_references_name(*value, body, name)
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.expr_references_name(*lhs, body, name)
+                    || self.expr_references_name(*rhs, body, name)
+            }
+            Expr::Call { callee, args } | Expr::OptionalCall { callee, args } => {
+                self.expr_references_name(*callee, body, name)
+                    || args
+                        .iter()
+                        .any(|arg| self.expr_references_name(arg.expr, body, name))
+            }
+            Expr::Object {
+                fields, spreads, ..
+            } => {
+                fields
+                    .iter()
+                    .any(|(_, expr)| self.expr_references_name(*expr, body, name))
+                    || spreads
+                        .iter()
+                        .any(|spread| self.expr_references_name(spread.expr, body, name))
+            }
+            Expr::Array { elements } => elements
+                .iter()
+                .any(|expr| self.expr_references_name(*expr, body, name)),
+            Expr::Map { entries } => entries.iter().any(|(key, value)| {
+                self.expr_references_name(*key, body, name)
+                    || self.expr_references_name(*value, body, name)
+            }),
+            Expr::Block { stmts, tail_expr } => {
+                stmts
+                    .iter()
+                    .any(|stmt| self.stmt_references_name(*stmt, body, name))
+                    || tail_expr.is_some_and(|expr| self.expr_references_name(expr, body, name))
+            }
+            Expr::MemberAccess { base, .. }
+            | Expr::OptionalMemberAccess { base, .. }
+            | Expr::OptionalChain { expr: base } => self.expr_references_name(*base, body, name),
+            Expr::Index { base, index } | Expr::OptionalIndex { base, index } => {
+                self.expr_references_name(*base, body, name)
+                    || self.expr_references_name(*index, body, name)
+            }
+            Expr::Lambda(_) => false,
+            Expr::Literal(_) | Expr::ByteStringLiteral(_) | Expr::Null | Expr::Missing => false,
+        }
+    }
+
+    fn stmt_references_name(&self, stmt_id: StmtId, body: &ExprBody, name: &Name) -> bool {
+        match &body.stmts[stmt_id] {
+            Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Throw { value: expr } => {
+                self.expr_references_name(*expr, body, name)
+            }
+            Stmt::Let { initializer, .. } => {
+                initializer.is_some_and(|expr| self.expr_references_name(expr, body, name))
+            }
+            Stmt::While {
+                condition,
+                body: loop_body,
+                after,
+                ..
+            } => {
+                self.expr_references_name(*condition, body, name)
+                    || self.expr_references_name(*loop_body, body, name)
+                    || after.is_some_and(|stmt| self.stmt_references_name(stmt, body, name))
+            }
+            Stmt::For {
+                collection,
+                body: loop_body,
+                ..
+            } => {
+                self.expr_references_name(*collection, body, name)
+                    || self.expr_references_name(*loop_body, body, name)
+            }
+            Stmt::Assign { target, value } | Stmt::AssignOp { target, value, .. } => {
+                self.expr_references_name(*target, body, name)
+                    || self.expr_references_name(*value, body, name)
+            }
+            Stmt::Return(None)
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Missing
+            | Stmt::HeaderComment { .. } => false,
+        }
+    }
+
     /// Shared call pipeline: alias expansion, function matching, `skip_self_param`,
     /// arity check, two-pass generic inference, return type substitution.
     ///
@@ -1000,6 +1328,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 CallContext {
                     expr_id,
                     args,
+                    call_args,
                     body,
                     expected,
                 },
@@ -1016,16 +1345,6 @@ impl<'db> TypeInferenceBuilder<'db> {
                 } else {
                     params.as_slice()
                 };
-
-                if effective_params.len() != args.len() {
-                    self.context.report_simple(
-                        TirTypeError::ArgumentCountMismatch {
-                            expected: effective_params.len(),
-                            got: args.len(),
-                        },
-                        expr_id,
-                    );
-                }
 
                 let mut bindings = FxHashMap::default();
 
@@ -1059,61 +1378,60 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // Phase 1: forward-infer from arguments (high priority, overrides).
                 // Two-pass: first process non-lambda args to bind type vars,
                 // then process lambda args with resolved bindings.
-                let param_arg_pairs: Vec<_> = effective_params.iter().zip(args.iter()).collect();
+                let param_arg_pairs =
+                    self.bind_call_args(expr_id, effective_params, args, call_args, body);
 
-                for ((_, param_ty), arg) in &param_arg_pairs {
-                    if matches!(&body.exprs[**arg], Expr::Lambda(_)) {
+                for (param, arg) in &param_arg_pairs {
+                    if matches!(&body.exprs[*arg], Expr::Lambda(_)) {
                         continue;
                     }
+                    let param_ty = &param.ty;
                     let substituted = crate::generics::substitute_ty(param_ty, &bindings);
                     let arg_ty = if !crate::generics::contains_typevar(&substituted) {
-                        self.check_expr(**arg, body, &substituted)
+                        self.check_expr(*arg, body, &substituted)
                     } else {
-                        self.infer_expr(**arg, body)
+                        self.infer_expr(*arg, body)
                     };
                     crate::generics::infer_bindings(param_ty, &arg_ty, &mut bindings);
                 }
 
-                for ((_, param_ty), arg) in &param_arg_pairs {
-                    if !matches!(&body.exprs[**arg], Expr::Lambda(_)) {
+                for (param, arg) in &param_arg_pairs {
+                    if !matches!(&body.exprs[*arg], Expr::Lambda(_)) {
                         continue;
                     }
+                    let param_ty = &param.ty;
                     let substituted = crate::generics::substitute_ty(param_ty, &bindings);
                     let arg_ty = if !crate::generics::contains_typevar(&substituted) {
-                        self.check_expr(**arg, body, &substituted)
+                        self.check_expr(*arg, body, &substituted)
                     } else if let Some(Ty::Function {
                         params: fn_params, ..
                     }) = self.expected_lambda_function_ty(&substituted)
                     {
                         let all_params_concrete = fn_params
                             .iter()
-                            .all(|(_, t)| !crate::generics::contains_typevar(t));
+                            .all(|param| !crate::generics::contains_typevar(&param.ty));
                         if all_params_concrete {
-                            self.check_expr(**arg, body, &substituted)
+                            self.check_expr(*arg, body, &substituted)
                         } else {
-                            self.infer_expr(**arg, body)
+                            self.infer_expr(*arg, body)
                         }
                     } else {
-                        self.infer_expr(**arg, body)
+                        self.infer_expr(*arg, body)
                     };
                     crate::generics::infer_bindings(param_ty, &arg_ty, &mut bindings);
-                }
-
-                // Infer any extra args beyond param count (error recovery)
-                for arg in args.iter().skip(effective_params.len()) {
-                    self.infer_expr(*arg, body);
                 }
 
                 // Final argument validation after bindings are known. This is
                 // required for higher-order parameters whose type became
                 // concrete only after effect/generic inference.
-                for ((_, param_ty), arg) in &param_arg_pairs {
+                for (param, arg) in &param_arg_pairs {
+                    let param_ty = &param.ty;
                     if !crate::generics::contains_typevar(param_ty) {
                         continue;
                     }
 
                     let expected_arg_ty = crate::generics::substitute_ty(param_ty, &bindings);
-                    if matches!(&body.exprs[**arg], Expr::Lambda(_)) {
+                    if matches!(&body.exprs[*arg], Expr::Lambda(_)) {
                         continue;
                     }
 
@@ -1127,7 +1445,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         .expressions
                         .get(arg)
                         .cloned()
-                        .unwrap_or_else(|| self.infer_expr(**arg, body));
+                        .unwrap_or_else(|| self.infer_expr(*arg, body));
 
                     if !self.argument_matches_expected(&arg_ty, &expected_arg_ty) {
                         self.context.report(
@@ -1135,7 +1453,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 expected: expected_arg_ty,
                                 got: arg_ty,
                             },
-                            **arg,
+                            *arg,
                             Vec::new(),
                         );
                     }
@@ -1209,6 +1527,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         let CallContext {
             expr_id,
             args,
+            call_args: _,
             body,
             expected,
         } = call;
@@ -1669,7 +1988,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 let mut all_generic_params = self.generic_params.clone();
                 all_generic_params.extend(func_def.generic_params.iter().cloned());
 
-                let mut param_tys: Vec<(Option<baml_base::Name>, Ty)> = Vec::new();
+                let mut param_tys: Vec<FunctionParamTy> = Vec::new();
 
                 for param in &func_def.params {
                     let param_ty = match &param.type_expr {
@@ -1689,7 +2008,10 @@ impl<'db> TypeInferenceBuilder<'db> {
                             }
                         }
                     };
-                    param_tys.push((Some(param.name.clone()), param_ty));
+                    param_tys.push(FunctionParamTy::required(
+                        Some(param.name.clone()),
+                        param_ty,
+                    ));
                 }
 
                 // Lower optional return type annotation
@@ -1923,6 +2245,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             call: CallContext {
                                 expr_id,
                                 args: &arg_exprs,
+                                call_args: Some(args),
                                 body,
                                 expected,
                             },
@@ -1964,6 +2287,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     context: CallContext {
                         expr_id,
                         args: &arg_exprs,
+                        call_args: Some(args),
                         body,
                         expected,
                     },
@@ -2006,6 +2330,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         call: CallContext {
                             expr_id,
                             args: &arg_exprs,
+                            call_args: Some(args),
                             body,
                             expected,
                         },
@@ -2047,11 +2372,11 @@ impl<'db> TypeInferenceBuilder<'db> {
                         all_generic_params.extend(func_def.generic_params.iter().cloned());
 
                         // Determine param types: annotation takes precedence, else use expected
-                        let mut param_tys: Vec<(Option<baml_base::Name>, Ty)> = Vec::new();
+                        let mut param_tys: Vec<FunctionParamTy> = Vec::new();
                         for (i, param) in func_def.params.iter().enumerate() {
                             let expected_param_ty = expected_params
                                 .get(i)
-                                .map(|(_, ty)| ty.clone())
+                                .map(|param| param.ty.clone())
                                 .unwrap_or(Ty::Unknown {
                                     attr: TyAttr::default(),
                                 });
@@ -2081,7 +2406,10 @@ impl<'db> TypeInferenceBuilder<'db> {
                                     expected_param_ty
                                 }
                             };
-                            param_tys.push((Some(param.name.clone()), param_ty));
+                            param_tys.push(FunctionParamTy::required(
+                                Some(param.name.clone()),
+                                param_ty,
+                            ));
                         }
 
                         // Determine return type: annotation > expected
@@ -3541,7 +3869,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         };
 
         let mut bindings = FxHashMap::default();
-        for ((_, param_ty), arg_expr_id) in effective_params.iter().zip(args.iter()) {
+        for (param, arg_expr_id) in effective_params.iter().zip(args.iter()) {
             let arg_ty = self
                 .expressions
                 .get(arg_expr_id)
@@ -3549,7 +3877,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 .unwrap_or(Ty::Unknown {
                     attr: TyAttr::default(),
                 });
-            crate::generics::infer_bindings_allow_typevars(param_ty, &arg_ty, &mut bindings);
+            crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
         }
 
         Some(crate::generics::substitute_ty(&throws, &bindings))
@@ -4126,18 +4454,21 @@ impl<'db> TypeInferenceBuilder<'db> {
                 params: sig
                     .params
                     .iter()
-                    .map(|(n, te)| {
-                        (
-                            Some(n.clone()),
-                            crate::lower_type_expr::lower_type_expr_in_ns(
-                                db,
-                                te,
-                                pkg_items,
-                                &ns_context,
-                                &function_generic_params,
-                                &mut diags,
-                            ),
-                        )
+                    .map(|param| FunctionParamTy {
+                        name: Some(param.name.clone()),
+                        ty: crate::lower_type_expr::lower_type_expr_in_ns(
+                            db,
+                            &param.ty,
+                            pkg_items,
+                            &ns_context,
+                            &function_generic_params,
+                            &mut diags,
+                        ),
+                        mode: if param.default.is_some() {
+                            FunctionParamMode::Optional
+                        } else {
+                            FunctionParamMode::Required
+                        },
                     })
                     .collect(),
                 ret: Box::new(
@@ -4281,18 +4612,21 @@ impl<'db> TypeInferenceBuilder<'db> {
                         params: sig
                             .params
                             .iter()
-                            .map(|(n, te)| {
-                                (
-                                    Some(n.clone()),
-                                    crate::lower_type_expr::lower_type_expr_in_ns(
-                                        db,
-                                        te,
-                                        self.package_items,
-                                        &sig_ns,
-                                        &function_generic_params,
-                                        &mut diags,
-                                    ),
-                                )
+                            .map(|param| FunctionParamTy {
+                                name: Some(param.name.clone()),
+                                ty: crate::lower_type_expr::lower_type_expr_in_ns(
+                                    db,
+                                    &param.ty,
+                                    self.package_items,
+                                    &sig_ns,
+                                    &function_generic_params,
+                                    &mut diags,
+                                ),
+                                mode: if param.default.is_some() {
+                                    FunctionParamMode::Optional
+                                } else {
+                                    FunctionParamMode::Required
+                                },
                             })
                             .collect(),
                         ret: Box::new(
@@ -5047,16 +5381,16 @@ impl<'db> TypeInferenceBuilder<'db> {
                     params: sig
                         .params
                         .iter()
-                        .map(|(n, te)| {
-                            let param_ty = if n.as_str() == "self"
-                                && matches!(te, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                        .map(|param| {
+                            let param_ty = if param.name.as_str() == "self"
+                                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
                             {
                                 // self with no annotation → use the enclosing class type
                                 class_ty.clone()
                             } else if bindings.is_empty() {
                                 crate::lower_type_expr::lower_type_expr_in_ns(
                                     db,
-                                    te,
+                                    &param.ty,
                                     pkg_items_for_class,
                                     &ns_context,
                                     &all_generic_params,
@@ -5065,14 +5399,22 @@ impl<'db> TypeInferenceBuilder<'db> {
                             } else {
                                 crate::generics::lower_type_expr_with_generics(
                                     db,
-                                    te,
+                                    &param.ty,
                                     pkg_items_for_class,
                                     &ns_context,
                                     &bindings,
                                     &mut diags,
                                 )
                             };
-                            (Some(n.clone()), param_ty)
+                            FunctionParamTy {
+                                name: Some(param.name.clone()),
+                                ty: param_ty,
+                                mode: if param.default.is_some() {
+                                    FunctionParamMode::Optional
+                                } else {
+                                    FunctionParamMode::Required
+                                },
+                            }
                         })
                         .collect(),
                     ret: Box::new(
@@ -5305,25 +5647,33 @@ impl<'db> TypeInferenceBuilder<'db> {
                     )
                 };
 
-                let params: Vec<(Option<Name>, Ty)> = sig
+                let params: Vec<FunctionParamTy> = sig
                     .params
                     .iter()
-                    .map(|(n, te)| {
-                        let ty = if n.as_str() == "self"
-                            && matches!(te, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                    .map(|param| {
+                        let ty = if param.name.as_str() == "self"
+                            && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
                         {
                             builtin_class_ty.clone()
                         } else {
                             crate::generics::lower_type_expr_with_generics(
                                 db,
-                                te,
+                                &param.ty,
                                 self.package_items,
                                 stub_ns,
                                 &bindings,
                                 &mut diags,
                             )
                         };
-                        (Some(n.clone()), ty)
+                        FunctionParamTy {
+                            name: Some(param.name.clone()),
+                            ty,
+                            mode: if param.default.is_some() {
+                                FunctionParamMode::Optional
+                            } else {
+                                FunctionParamMode::Required
+                            },
+                        }
                     })
                     .collect();
                 let ret = sig
@@ -6270,7 +6620,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     pub fn infer_lambda_body(
         &mut self,
         func_def: &baml_compiler2_ast::FunctionDef,
-        param_tys: &[(Option<baml_base::Name>, Ty)],
+        param_tys: &[FunctionParamTy],
         expected_ret: Option<&Ty>,
         chosen_throws: &Ty,
         throws_report_span: TextRange,
@@ -6321,6 +6671,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         let saved_path_root_types = std::mem::take(&mut self.path_root_types);
         let saved_path_member_resolutions = std::mem::take(&mut self.path_member_resolutions);
         let saved_lambda_effective_throws = std::mem::take(&mut self.lambda_effective_throws);
+        let saved_call_plans = std::mem::take(&mut self.call_plans);
 
         // Extend generic params with the lambda's own generic params
         let mut new_generic_params = self.generic_params.clone();
@@ -6339,10 +6690,10 @@ impl<'db> TypeInferenceBuilder<'db> {
         // `let_binding_patterns` entry the parent scope might have had under
         // the same name; lambda params shadow outer let-patterns and the
         // pattern's binding identity is irrelevant inside the lambda body.
-        for (name_opt, ty) in param_tys {
-            if let Some(name) = name_opt {
-                self.declared_types.insert(name.clone(), ty.clone());
-                self.locals.insert(name.clone(), ty.clone());
+        for param in param_tys {
+            if let Some(name) = &param.name {
+                self.declared_types.insert(name.clone(), param.ty.clone());
+                self.locals.insert(name.clone(), param.ty.clone());
                 self.let_binding_patterns.remove(name);
             }
         }
@@ -6417,6 +6768,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         self.path_root_types = saved_path_root_types;
         self.path_member_resolutions = saved_path_member_resolutions;
         self.lambda_effective_throws = saved_lambda_effective_throws;
+        self.call_plans = saved_call_plans;
         self.locals = saved_locals;
         self.declared_types = saved_declared;
         self.let_binding_patterns = saved_let_binding_patterns;

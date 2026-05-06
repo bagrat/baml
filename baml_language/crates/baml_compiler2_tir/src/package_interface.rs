@@ -246,22 +246,22 @@ pub fn package_interface<'db>(db: &'db dyn crate::Db, pkg_id: PackageId<'db>) ->
                         all_generic_params.extend(sig.synthetic_effect_params.iter().cloned());
 
                         let mut params = Vec::new();
-                        for (param_name, param_te) in &sig.params {
-                            let param_ty = if param_name.as_str() == "self"
-                                && matches!(param_te, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                        for param in &sig.params {
+                            let param_ty = if param.name.as_str() == "self"
+                                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
                             {
                                 build_self_type_for_class(class_data, ns_path)
                             } else {
                                 lower_type_expr_in_ns(
                                     db,
-                                    param_te,
+                                    &param.ty,
                                     pkg_items,
                                     &class_ns,
                                     &all_generic_params,
                                     &mut diags,
                                 )
                             };
-                            params.push((param_name.clone(), param_ty));
+                            params.push((param.name.clone(), param_ty));
                         }
 
                         let return_type = sig.return_type.as_ref().map_or(
@@ -373,16 +373,16 @@ pub fn package_interface<'db>(db: &'db dyn crate::Db, pkg_id: PackageId<'db>) ->
                 .collect();
 
             let mut params = Vec::new();
-            for (param_name, param_te) in &sig.params {
+            for param in &sig.params {
                 let param_ty = lower_type_expr_in_ns(
                     db,
-                    param_te,
+                    &param.ty,
                     pkg_items,
                     &func_ns,
                     &function_generic_params,
                     &mut diags,
                 );
-                params.push((param_name.clone(), param_ty));
+                params.push((param.name.clone(), param_ty));
             }
 
             let return_type = sig.return_type.as_ref().map_or(
@@ -797,16 +797,16 @@ impl<'db> PackageResolutionContext<'db> {
             all_generic_params.extend(sig.synthetic_effect_params.iter().cloned());
 
             let mut params = Vec::new();
-            for (param_name, param_te) in &sig.params {
+            for param in &sig.params {
                 let param_ty = lower_type_expr_in_ns(
                     db,
-                    param_te,
+                    &param.ty,
                     &self.own_items,
                     &ns,
                     &all_generic_params,
                     &mut diags,
                 );
-                params.push((param_name.clone(), param_ty));
+                params.push((param.name.clone(), param_ty));
             }
             let return_type = sig.return_type.as_ref().map_or(
                 Ty::Unknown {

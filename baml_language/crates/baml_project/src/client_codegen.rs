@@ -531,7 +531,7 @@ fn convert_tir_leaf(
         TirTy::Function { params, ret, .. } => cg::Ty::Callable {
             params: params
                 .iter()
-                .map(|(_, p)| convert_tir_to_codegen_ty(p, alias_map, recursive_aliases))
+                .map(|param| convert_tir_to_codegen_ty(&param.ty, alias_map, recursive_aliases))
                 .collect(),
             ret: Box::new(convert_tir_to_codegen_ty(ret, alias_map, recursive_aliases)),
         },

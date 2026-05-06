@@ -110,6 +110,75 @@ fn unresolved_variable_in_let() {
     ");
 }
 
+// ── Optional function parameters ─────────────────────────────────────────
+
+#[test]
+fn optional_params_accept_omission_and_named_override() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+function search(query: string, max: int = 10) -> string { query }
+function f() -> string {
+    let a = search("cats")
+    return search("dogs", max = 5)
+}
+"#,
+    );
+    let tir = render_tir(&db, file);
+    insta::assert_snapshot!("optional_params_accept_omission_and_named_override", tir);
+    assert!(
+        tir.contains("function user.search(query: string, max?: int) -> string"),
+        "{tir}"
+    );
+    assert!(tir.contains("let a = search(\"cats\") : string"), "{tir}");
+    assert!(
+        tir.contains("return search(\"dogs\", max = 5) : string"),
+        "{tir}"
+    );
+    assert!(!tir.contains("!!"), "unexpected diagnostics:\n{tir}");
+}
+
+#[test]
+fn optional_param_call_binding_diagnostics() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+function search(query: string, max: int = 10) -> string { query }
+function positional_default() -> string { search("cats", 5) }
+function positional_after_named() -> string { search(query = "cats", 5) }
+function duplicate_named() -> string { search(query = "cats", max = 1, max = 2) }
+function unknown_named() -> string { search(q = "cats") }
+"#,
+    );
+    let tir = render_tir(&db, file);
+    insta::assert_snapshot!("optional_param_call_binding_diagnostics", tir);
+    assert!(tir.contains("defaulted parameter `max` must be passed by name"));
+    assert!(tir.contains("positional arguments cannot appear after named arguments"));
+    assert!(tir.contains("duplicate named argument `max`"));
+    assert!(tir.contains("unknown named argument `q`"));
+    assert!(tir.contains("missing required argument `query`"));
+}
+
+#[test]
+fn optional_param_default_declaration_diagnostics() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+function type_mismatch(a: int = "bad") -> int { a }
+function forward_ref(a: int = b, b: int = 1) -> int { a }
+function required_after_default(a: int = 1, b: int) -> int { b }
+"#,
+    );
+    let tir = render_tir(&db, file);
+    insta::assert_snapshot!("optional_param_default_declaration_diagnostics", tir);
+    assert!(tir.contains("type mismatch: expected int, got \"bad\""));
+    assert!(tir.contains("default for parameter `a` cannot reference later parameter `b`"));
+    assert!(tir.contains("required parameter `b` cannot appear after a defaulted parameter"));
+}
+
 // ── 3A-4. ArgumentCountMismatch diagnostic ───────────────────────────────
 
 #[test]
