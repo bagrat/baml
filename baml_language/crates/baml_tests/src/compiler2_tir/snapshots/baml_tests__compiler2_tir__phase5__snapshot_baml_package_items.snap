@@ -96,6 +96,7 @@ namespace baml.net:
 namespace baml.panics:
   class AllocFailure { methods: [] }
   class AssertionFailed { methods: [] }
+  class Cancelled { methods: [] }
   class DivisionByZero { methods: [] }
   class IndexOutOfBounds { methods: [] }
   class MapKeyNotFound { methods: [] }
