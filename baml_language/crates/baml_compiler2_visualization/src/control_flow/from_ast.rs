@@ -1283,7 +1283,7 @@ mod tests {
             let arg = exprs.alloc(ast::Expr::Path(vec!["text".into()]));
             let call = exprs.alloc(ast::Expr::Call {
                 callee,
-                args: vec![arg],
+                args: vec![ast::CallArg::positional(arg)],
             });
             Some(call)
         });
@@ -1446,7 +1446,7 @@ mod tests {
             let arg = exprs.alloc(ast::Expr::Path(vec!["input".into()]));
             let call = exprs.alloc(ast::Expr::Call {
                 callee,
-                args: vec![arg],
+                args: vec![ast::CallArg::positional(arg)],
             });
             let ret = stmts.alloc(ast::Stmt::Return(Some(call)));
             Some(exprs.alloc(ast::Expr::Block {

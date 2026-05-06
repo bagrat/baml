@@ -1,6 +1,5 @@
 ---
 source: crates/baml_tests/src/generated_tests.rs
-assertion_line: 5279
 ---
 === SYNTAX TREE ===
 SOURCE_FILE
@@ -179,9 +178,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFail"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -221,9 +221,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFail"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -269,9 +270,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFailIntOrString"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -341,9 +343,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFail"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -389,9 +392,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFailIntOrString"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -459,9 +463,10 @@ SOURCE_FILE
           CATCH_EXPR
             CALL_EXPR
               WORD "MayFail"
-              CALL_ARGS "(x)"
+              CALL_ARGS
                 L_PAREN "("
-                WORD "x"
+                CALL_ARG "x"
+                  WORD "x"
                 R_PAREN ")"
             CATCH_CLAUSE
               KW_CATCH "catch"
@@ -485,9 +490,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "AlsoMayFail"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -524,9 +530,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFail"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"
@@ -594,9 +601,10 @@ SOURCE_FILE
         CATCH_EXPR
           CALL_EXPR
             WORD "MayFailIntOrString"
-            CALL_ARGS "(x)"
+            CALL_ARGS
               L_PAREN "("
-              WORD "x"
+              CALL_ARG "x"
+                WORD "x"
               R_PAREN ")"
           CATCH_CLAUSE
             KW_CATCH "catch"

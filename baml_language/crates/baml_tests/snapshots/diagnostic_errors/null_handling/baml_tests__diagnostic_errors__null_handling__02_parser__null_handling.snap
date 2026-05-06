@@ -1,6 +1,5 @@
 ---
 source: crates/baml_tests/src/generated_tests.rs
-assertion_line: 35169
 ---
 === SYNTAX TREE ===
 SOURCE_FILE
@@ -844,9 +843,10 @@ SOURCE_FILE
           OPTIONAL_CALL_EXPR
             WORD "callback"
             QUESTION_DOT "?."
-            CALL_ARGS "(42)"
+            CALL_ARGS
               L_PAREN "("
-              INTEGER_LITERAL "42"
+              CALL_ARG "42"
+                INTEGER_LITERAL "42"
               R_PAREN ")"
           SEMICOLON ";"
         LET_STMT
@@ -860,9 +860,10 @@ SOURCE_FILE
             OPTIONAL_CALL_EXPR
               WORD "callback"
               QUESTION_DOT "?."
-              CALL_ARGS "(42)"
+              CALL_ARGS
                 L_PAREN "("
-                INTEGER_LITERAL "42"
+                CALL_ARG "42"
+                  INTEGER_LITERAL "42"
                 R_PAREN ")"
             DOT "."
             WORD "length"
@@ -883,9 +884,10 @@ SOURCE_FILE
               OPTIONAL_CALL_EXPR
                 WORD "callback"
                 QUESTION_DOT "?."
-                CALL_ARGS "(42)"
+                CALL_ARGS
                   L_PAREN "("
-                  INTEGER_LITERAL "42"
+                  CALL_ARG "42"
+                    INTEGER_LITERAL "42"
                   R_PAREN ")"
               R_PAREN ")"
             DOT "."
@@ -901,9 +903,10 @@ SOURCE_FILE
           OPTIONAL_CALL_EXPR
             WORD "name"
             QUESTION_DOT "?."
-            CALL_ARGS "(42)"
+            CALL_ARGS
               L_PAREN "("
-              INTEGER_LITERAL "42"
+              CALL_ARG "42"
+                INTEGER_LITERAL "42"
               R_PAREN ")"
           SEMICOLON ";"
         LET_STMT
@@ -916,9 +919,10 @@ SOURCE_FILE
           OPTIONAL_CALL_EXPR
             WORD "nonNullCb"
             QUESTION_DOT "?."
-            CALL_ARGS "(42)"
+            CALL_ARGS
               L_PAREN "("
-              INTEGER_LITERAL "42"
+              CALL_ARG "42"
+                INTEGER_LITERAL "42"
               R_PAREN ")"
           SEMICOLON ";"
         RETURN_STMT

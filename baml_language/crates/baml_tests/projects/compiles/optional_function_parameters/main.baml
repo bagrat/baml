@@ -1,7 +1,25 @@
 type Searcher = (query: string, max_results?: int) -> int
+type NarrowSearcher = (query: string, filter?: string?) -> string[]
+
+client<llm> TestClient {
+  provider openai
+}
+
+function DefaultFilter() -> string {
+  "none"
+}
 
 function Search(query: string, max_results: int = 10, filter: string = "none") -> int {
   max_results
+}
+
+function SearchDocs(
+  query: string,
+  max_results: int = 10,
+  filter: string? = null,
+  chunk_size: int = query.length(),
+) -> string[] {
+  [query]
 }
 
 function UseNamedDefaults() -> int {
@@ -12,10 +30,36 @@ function UseMixedArgs() -> int {
   Search("dogs", max_results = 3, filter = "all")
 }
 
+function UseRequiredByName() -> string[] {
+  SearchDocs(query = "birds")
+}
+
+function UseOptionalDropping() -> string[] {
+  let narrowed: NarrowSearcher = SearchDocs
+  narrowed("cats", filter = "recent")
+}
+
+function HostEntry(query: string, max_results: int = 10, filter: string? = null) -> int {
+  if (filter == null) {
+    max_results
+  } else {
+    max_results + 100
+  }
+}
+
+function AskDocs(query: string, max_results: int = 10, filter: string = DefaultFilter()) -> string {
+  client TestClient
+  prompt #"{{ query }} {{ max_results }} {{ filter }}"#
+}
+
 class SearchService {
   base string
 
   function Run(self, query: string, limit: int = 20) -> int {
     Search(query = query, max_results = limit, filter = self.base)
+  }
+
+  function Docs(self, query: string, filter: string? = null) -> string[] {
+    SearchDocs(query, filter = filter)
   }
 }

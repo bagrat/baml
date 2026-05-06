@@ -55,6 +55,36 @@ def test_factory_keyword_only_omission_contract():
         _build_kwargs(("cats", 5), {}, ["query", "max_results"], 1)
 
 
+def test_generated_client_defaulted_params_sync():
+    from baml.baml_core import UNSET
+    from baml_sdk.lorem import default_score, mutate_default
+
+    assert default_score("cats") == 10
+    assert default_score("cats", max_results=5) == 5
+    assert default_score(query="cats", filter="recent") == 110
+    assert default_score("cats", filter=None) == 10
+    assert default_score("cats", max_results=UNSET, filter="recent") == 110
+
+    with pytest.raises(TypeError):
+        default_score("cats", 5)
+
+    assert mutate_default() == 1
+    assert mutate_default() == 1
+    assert mutate_default(items=[1, 2]) == 3
+
+
+@pytest.mark.asyncio
+async def test_generated_client_defaulted_params_async():
+    from baml.baml_core import UNSET
+    from baml_sdk.lorem import default_score_async, mutate_default_async
+
+    assert await default_score_async("cats") == 10
+    assert await default_score_async("cats", max_results=5) == 5
+    assert await default_score_async("cats", filter=None) == 10
+    assert await default_score_async("cats", max_results=UNSET, filter="recent") == 110
+    assert await mutate_default_async() == 1
+
+
 def test_factory_roundtrip_sync():
     """Dict-in call: Rust Map→Instance coercion still works; the outbound
     class_value gets decoded through _resolve_type into a typed MyLorem."""

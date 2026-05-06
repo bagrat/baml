@@ -83,9 +83,9 @@ source: crates/baml_tests/src/generated_tests.rs
 ───╯
 
   [type] Error: `self` cannot have a default value
-   ╭─[ unsupported_contexts.baml:6:27 ]
+   ╭─[ unsupported_contexts.baml:9:27 ]
    │
- 6 │   function Current(self = null) -> int {
+ 9 │   function Current(self = null) -> int {
    │                           ──┬─  
    │                             ╰─── `self` cannot have a default value
    │ 
@@ -93,9 +93,9 @@ source: crates/baml_tests/src/generated_tests.rs
 ───╯
 
   [hir] Error: parameter defaults are not supported in `self`
-   ╭─[ unsupported_contexts.baml:6:27 ]
+   ╭─[ unsupported_contexts.baml:9:27 ]
    │
- 6 │   function Current(self = null) -> int {
+ 9 │   function Current(self = null) -> int {
    │                           ──┬─  
    │                             ╰─── default value is not allowed here
    │ 
@@ -103,9 +103,9 @@ source: crates/baml_tests/src/generated_tests.rs
 ───╯
 
   [type] Error: type mismatch: expected user.Counter, got null
-   ╭─[ unsupported_contexts.baml:6:27 ]
+   ╭─[ unsupported_contexts.baml:9:27 ]
    │
- 6 │   function Current(self = null) -> int {
+ 9 │   function Current(self = null) -> int {
    │                           ──┬─  
    │                             ╰─── type mismatch: expected user.Counter, got null
    │ 
@@ -113,11 +113,21 @@ source: crates/baml_tests/src/generated_tests.rs
 ───╯
 
   [hir] Error: parameter defaults are not supported in lambda parameters
-    ╭─[ unsupported_contexts.baml:12:21 ]
+    ╭─[ unsupported_contexts.baml:15:21 ]
     │
- 12 │   let f = (x: int = 1) -> int { x }
+ 15 │   let f = (x: int = 1) -> int { x }
     │                     ┬  
     │                     ╰── default value is not allowed here
     │ 
     │ Note: Error code: E0010
+────╯
+
+  [type] Error: type mismatch: expected user.NamedLimit, got (query: string, filter?: string?) -> int throws never
+    ╭─[ unsupported_contexts.baml:24:23 ]
+    │
+ 24 │   let f: NamedLimit = Filtered
+    │                       ────┬───  
+    │                           ╰───── type mismatch: expected user.NamedLimit, got (query: string, filter?: string?) -> int throws never
+    │ 
+    │ Note: Error code: E0001
 ────╯
