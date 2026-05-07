@@ -149,13 +149,88 @@ pub struct ScopeInference<'db> {
     /// wrapper that drops/reorders optional parameters before the VM sees the
     /// call.
     function_coercions: FxHashMap<ExprId, FunctionCoercion>,
+    /// Expression metadata produced while checking parameter defaults.
+    ///
+    /// Defaults live in a separate AST arena from the function body, so their
+    /// `ExprId`s and `PatId`s are not safe to merge into the normal per-scope
+    /// maps above.
+    parameter_defaults: DefaultParameterInference<'db>,
     /// Diagnostics and other rare data. Heap-allocated only when non-empty.
     extra: Option<Box<ScopeInferenceExtra<'db>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultParameterInference<'db> {
+    pub(crate) expressions: FxHashMap<ExprId, Ty>,
+    pub(crate) pattern_types: FxHashMap<PatId, Ty>,
+    pub(crate) resolutions: FxHashMap<ExprId, MemberResolution<'db>>,
+    pub(crate) catch_residual_throws: FxHashMap<ExprId, BTreeSet<Ty>>,
+    pub(crate) exhaustive_matches: FxHashSet<ExprId>,
+    pub(crate) path_root_types: FxHashMap<ExprId, Ty>,
+    pub(crate) path_member_resolutions: FxHashMap<ExprId, Vec<MemberResolution<'db>>>,
+    pub(crate) call_plans: FxHashMap<ExprId, CallPlan>,
+    pub(crate) function_coercions: FxHashMap<ExprId, FunctionCoercion>,
+}
+
+impl<'db> DefaultParameterInference<'db> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            expressions: FxHashMap::default(),
+            pattern_types: FxHashMap::default(),
+            resolutions: FxHashMap::default(),
+            catch_residual_throws: FxHashMap::default(),
+            exhaustive_matches: FxHashSet::default(),
+            path_root_types: FxHashMap::default(),
+            path_member_resolutions: FxHashMap::default(),
+            call_plans: FxHashMap::default(),
+            function_coercions: FxHashMap::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallPlan {
     pub bindings: Vec<ParamBinding>,
+}
+
+impl CallPlan {
+    pub fn provided_arg_count(&self) -> usize {
+        self.bindings
+            .iter()
+            .filter(|binding| matches!(binding, ParamBinding::Provided { .. }))
+            .count()
+    }
+
+    pub fn provided_args(&self) -> impl Iterator<Item = ExprId> + '_ {
+        self.bindings.iter().filter_map(|binding| match binding {
+            ParamBinding::Provided { arg, .. } => Some(*arg),
+            ParamBinding::OmittedDefault { .. } => None,
+        })
+    }
+
+    pub fn provided_param_args(&self) -> impl Iterator<Item = (usize, ExprId)> + '_ {
+        self.bindings.iter().filter_map(|binding| match binding {
+            ParamBinding::Provided { param_index, arg } => Some((*param_index, *arg)),
+            ParamBinding::OmittedDefault { .. } => None,
+        })
+    }
+
+    pub fn provided_arg_for_param(&self, param_index: usize) -> Option<ExprId> {
+        self.bindings.iter().find_map(|binding| match binding {
+            ParamBinding::Provided {
+                param_index: binding_param_index,
+                arg,
+            } if *binding_param_index == param_index => Some(*arg),
+            ParamBinding::Provided { .. } | ParamBinding::OmittedDefault { .. } => None,
+        })
+    }
+
+    pub fn matches_provided_args(&self, args: &[ExprId]) -> bool {
+        self.provided_arg_count() == args.len()
+            && args
+                .iter()
+                .all(|arg| self.provided_args().any(|provided| provided == *arg))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,6 +307,12 @@ impl<'db> ScopeInference<'db> {
         self.call_plans.get(&expr_id)
     }
 
+    pub fn call_plan_for_provided_args(&self, args: &[ExprId]) -> Option<&CallPlan> {
+        self.call_plans
+            .values()
+            .find(|plan| plan.matches_provided_args(args))
+    }
+
     /// Iterate over all call binding plans in this scope.
     pub fn iter_call_plans(&self) -> impl Iterator<Item = (&ExprId, &CallPlan)> {
         self.call_plans.iter()
@@ -240,6 +321,52 @@ impl<'db> ScopeInference<'db> {
     /// Iterate over all function adapters required by checked coercions.
     pub fn iter_function_coercions(&self) -> impl Iterator<Item = (&ExprId, &FunctionCoercion)> {
         self.function_coercions.iter()
+    }
+
+    /// Iterate over all default-parameter expression types for this scope.
+    pub fn iter_default_expressions(&self) -> impl Iterator<Item = (&ExprId, &Ty)> {
+        self.parameter_defaults.expressions.iter()
+    }
+
+    /// Iterate over all default-parameter pattern types for this scope.
+    pub fn iter_default_bindings(&self) -> impl Iterator<Item = (&PatId, &Ty)> {
+        self.parameter_defaults.pattern_types.iter()
+    }
+
+    /// Iterate over all default-parameter member resolutions for this scope.
+    pub fn iter_default_resolutions(
+        &self,
+    ) -> impl Iterator<Item = (&ExprId, &MemberResolution<'db>)> {
+        self.parameter_defaults.resolutions.iter()
+    }
+
+    /// Iterate over all exhaustive default-parameter match expressions.
+    pub fn iter_default_exhaustive_matches(&self) -> impl Iterator<Item = &ExprId> {
+        self.parameter_defaults.exhaustive_matches.iter()
+    }
+
+    /// Iterate over all default-parameter path root types.
+    pub fn iter_default_path_root_types(&self) -> impl Iterator<Item = (&ExprId, &Ty)> {
+        self.parameter_defaults.path_root_types.iter()
+    }
+
+    /// Iterate over all default-parameter per-segment path member resolutions.
+    pub fn iter_default_path_member_resolutions(
+        &self,
+    ) -> impl Iterator<Item = (&ExprId, &Vec<MemberResolution<'db>>)> {
+        self.parameter_defaults.path_member_resolutions.iter()
+    }
+
+    /// Iterate over all default-parameter call binding plans.
+    pub fn iter_default_call_plans(&self) -> impl Iterator<Item = (&ExprId, &CallPlan)> {
+        self.parameter_defaults.call_plans.iter()
+    }
+
+    /// Iterate over all default-parameter function adapters.
+    pub fn iter_default_function_coercions(
+        &self,
+    ) -> impl Iterator<Item = (&ExprId, &FunctionCoercion)> {
+        self.parameter_defaults.function_coercions.iter()
     }
 
     /// Iterate over all (`ExprId`, Ty) pairs for expressions in this scope.
@@ -391,6 +518,7 @@ fn infer_scope_types_cycle_initial<'db>(
         param_types: Vec::new(),
         call_plans: FxHashMap::default(),
         function_coercions: FxHashMap::default(),
+        parameter_defaults: DefaultParameterInference::empty(),
         extra: None,
     }
 }
@@ -905,6 +1033,7 @@ pub fn infer_scope_types<'db>(
         call_plans,
         function_coercions,
         nested_lambda_types,
+        parameter_defaults,
     ) = builder.finish();
 
     let extra = if diagnostics.is_empty() {
@@ -925,6 +1054,7 @@ pub fn infer_scope_types<'db>(
         param_types,
         call_plans,
         function_coercions,
+        parameter_defaults,
         extra,
     }
 }

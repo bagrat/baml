@@ -21,8 +21,12 @@
 
 use baml_base::{FileId, SourceFile, Span};
 use baml_compiler_diagnostics::{Diagnostic, DiagnosticId, DiagnosticPhase, ToDiagnostic};
-use baml_compiler2_hir::{body::FunctionBody, file_semantic_index};
-use baml_compiler2_tir::inference::render_scope_diagnostics;
+use baml_compiler2_hir::{body::FunctionBody, file_semantic_index, scope::ScopeKind};
+use baml_compiler2_tir::{
+    infer_context::{DiagnosticLocation, TirTypeError},
+    inference::render_scope_diagnostics,
+    ty::{Ty, TyAttr},
+};
 
 use crate::Db;
 
@@ -130,7 +134,9 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
     let item_tree = baml_compiler2_hir::file_item_tree(db, file);
     let pkg_info = baml_compiler2_hir::file_package::file_package(db, file);
     let pkg_id = baml_compiler2_hir::package::PackageId::new(db, pkg_info.package.clone());
-    let pkg_items = baml_compiler2_hir::package::package_items(db, pkg_id);
+    let res_ctx = baml_compiler2_tir::package_interface::package_resolution_context(db, pkg_id);
+    let pkg_items = &res_ctx.own_items;
+    let aliases = collect_type_aliases_for_resolution_context(db, res_ctx);
 
     // Build a method → enclosing class list so we can merge class generic params.
     let mut method_to_class = Vec::new();
@@ -152,11 +158,16 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
 
         let sig = baml_compiler2_hir::signature::function_signature(db, func_loc);
         let mut type_errors = Vec::new();
+        let mut param_types = Vec::new();
 
         // Compute the effective generic params: method params + enclosing class params.
         let mut generic_params = func_data.generic_params.clone();
-        if let Some((_, class_id)) = method_to_class.iter().find(|(mid, _)| mid == local_id) {
-            let class_data = &item_tree[*class_id];
+        let enclosing_class_id = method_to_class
+            .iter()
+            .find(|(mid, _)| mid == local_id)
+            .map(|(_, class_id)| *class_id);
+        if let Some(class_id) = enclosing_class_id {
+            let class_data = &item_tree[class_id];
             // Prepend class generic params (class params come first, method params after)
             let mut merged = class_data.generic_params.clone();
             merged.extend(generic_params);
@@ -195,14 +206,40 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
         // Check parameter types — use the type_expr span, not the whole param span.
         for (i, param) in sig.params.iter().enumerate() {
             type_errors.clear();
-            baml_compiler2_tir::lower_type_expr::lower_type_expr_in_ns(
-                db,
-                &param.ty,
-                pkg_items,
-                &pkg_info.namespace_path,
-                &generic_params,
-                &mut type_errors,
-            );
+            let param_ty = if param.name.as_str() == "self"
+                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
+            {
+                enclosing_class_id
+                    .as_ref()
+                    .and_then(|class_id| {
+                        let class_data = &item_tree[*class_id];
+                        pkg_items
+                            .lookup_type(&pkg_info.namespace_path, &class_data.name)
+                            .map(|def| {
+                                Ty::Class(
+                                    baml_compiler2_tir::lower_type_expr::qualify_def(
+                                        db,
+                                        def,
+                                        &class_data.name,
+                                    ),
+                                    vec![],
+                                    TyAttr::default(),
+                                )
+                            })
+                    })
+                    .unwrap_or(Ty::Unknown {
+                        attr: TyAttr::default(),
+                    })
+            } else {
+                baml_compiler2_tir::lower_type_expr::lower_type_expr_in_ns(
+                    db,
+                    &param.ty,
+                    pkg_items,
+                    &pkg_info.namespace_path,
+                    &generic_params,
+                    &mut type_errors,
+                )
+            };
             if !type_errors.is_empty() {
                 if let Some(param) = func_data.params.get(i) {
                     if let Some(type_spanned) = &param.type_expr {
@@ -222,6 +259,38 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
                     }
                 }
             }
+            param_types.push((param.name.clone(), param_ty));
+        }
+
+        if let Some(scope_id) = function_scope_id(&index, func_data) {
+            let context = baml_compiler2_tir::infer_context::InferContext::new(db, scope_id);
+            let mut builder = baml_compiler2_tir::builder::TypeInferenceBuilder::new(
+                context,
+                res_ctx,
+                pkg_id,
+                scope_id,
+                aliases.clone(),
+            );
+            builder.set_generic_params(generic_params);
+            for (name, ty) in &param_types {
+                builder.add_local(name.clone(), ty.clone());
+                builder.param_types.push((name.clone(), ty.clone()));
+            }
+            builder.check_function_parameter_defaults(
+                &func_data.params,
+                &func_data.defaults,
+                &param_types,
+            );
+
+            for tir_diag in builder.finish().5.diagnostics {
+                if !is_function_default_signature_diagnostic(&tir_diag) {
+                    continue;
+                }
+                diagnostics.push(tir_rendered_to_diagnostic(
+                    tir_diag.render(db, file, None),
+                    file_id,
+                ));
+            }
         }
     }
 
@@ -232,6 +301,57 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
     });
 
     diagnostics
+}
+
+fn collect_type_aliases_for_resolution_context<'db>(
+    db: &'db dyn Db,
+    res_ctx: &'db baml_compiler2_tir::package_interface::PackageResolutionContext<'db>,
+) -> std::collections::HashMap<baml_compiler2_tir::ty::QualifiedTypeName, baml_compiler2_tir::ty::Ty>
+{
+    let mut aliases = baml_compiler2_tir::inference::collect_type_aliases(db, &res_ctx.own_items);
+    for (_dep_name, dep_iface) in &res_ctx.dep_interfaces {
+        for types_in_ns in dep_iface.types.values() {
+            for exported in types_in_ns.values() {
+                if let baml_compiler2_tir::package_interface::ExportedType::TypeAlias {
+                    qtn,
+                    resolved,
+                } = exported
+                {
+                    aliases.insert(qtn.clone(), resolved.clone());
+                }
+            }
+        }
+    }
+    aliases
+}
+
+fn function_scope_id<'db>(
+    index: &baml_compiler2_hir::semantic_index::FileSemanticIndex<'db>,
+    func_data: &baml_compiler2_hir::item_tree::Function,
+) -> Option<baml_compiler2_hir::scope::ScopeId<'db>> {
+    index
+        .scopes
+        .iter()
+        .zip(index.scope_ids.iter())
+        .find_map(|(scope, scope_id)| {
+            (matches!(scope.kind, ScopeKind::Function)
+                && scope.range == func_data.span
+                && scope.name.as_ref() == Some(&func_data.name))
+            .then_some(*scope_id)
+        })
+}
+
+fn is_function_default_signature_diagnostic(
+    diag: &baml_compiler2_tir::infer_context::TirDiagnostic<'_>,
+) -> bool {
+    matches!(&diag.primary, DiagnosticLocation::Span(_))
+        && matches!(
+            &diag.error,
+            TirTypeError::RequiredParamAfterDefault { .. }
+                | TirTypeError::SelfParamDefault
+                | TirTypeError::DefaultParamForwardReference { .. }
+                | TirTypeError::TypeMismatch { .. }
+        )
 }
 
 /// Convert a `RenderedTirDiagnostic` to the shared `Diagnostic` type.
@@ -418,6 +538,69 @@ function demo() -> int throws string {
                 "this call forwards whatever callback `cb` throws",
                 "this callback throws `string`",
             ]
+        );
+    }
+
+    #[test]
+    fn check_file_reports_builtin_function_default_constraints() {
+        let test = CursorTest::new(
+            r#"function BadBuiltin(
+  a: int = b,
+  b: int = 1,
+  label: string = 2,
+  required: int
+) -> int {
+  $rust_function
+}
+<[CURSOR]"#,
+        );
+
+        let messages = check_file(&test.db, test.cursor.file)
+            .into_iter()
+            .map(|diag| diag.message)
+            .collect::<Vec<_>>();
+
+        assert!(
+            messages.iter().any(|message| message
+                == "default for parameter `a` cannot reference later parameter `b`"),
+            "missing forward-reference diagnostic; got {messages:#?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message == "type mismatch: expected string, got 2"),
+            "missing default type-mismatch diagnostic; got {messages:#?}"
+        );
+        assert!(
+            messages.iter().any(|message| message
+                == "required parameter `required` cannot appear after a defaulted parameter"),
+            "missing required-after-default diagnostic; got {messages:#?}"
+        );
+    }
+
+    #[test]
+    fn check_file_reports_builtin_self_default_constraint() {
+        let test = CursorTest::new(
+            r#"class Counter {
+  value int
+
+  function Current(self = null) -> int {
+    $rust_function
+  }
+}
+<[CURSOR]"#,
+        );
+
+        let messages = check_file(&test.db, test.cursor.file)
+            .into_iter()
+            .map(|diag| diag.message)
+            .collect::<Vec<_>>();
+
+        assert!(
+            messages
+                .iter()
+                .any(|message| message == "`self` cannot have a default value"),
+            "missing self-default diagnostic; got {messages:#?}"
         );
     }
 }

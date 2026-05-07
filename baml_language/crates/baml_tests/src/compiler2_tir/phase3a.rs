@@ -169,6 +169,7 @@ fn optional_param_default_declaration_diagnostics() {
         r#"
 function type_mismatch(a: int = "bad") -> int { a }
 function forward_ref(a: int = b, b: int = 1) -> int { a }
+function forward_ref_in_match(seed: int, a: int = match (seed) { 1 => b, _ => 0 }, b: int = 1) -> int { a }
 function required_after_default(a: int = 1, b: int) -> int { b }
 "#,
     );
@@ -176,6 +177,7 @@ function required_after_default(a: int = 1, b: int) -> int { b }
     insta::assert_snapshot!("optional_param_default_declaration_diagnostics", tir);
     assert!(tir.contains("type mismatch: expected int, got \"bad\""));
     assert!(tir.contains("default for parameter `a` cannot reference later parameter `b`"));
+    assert!(tir.contains("function user.forward_ref_in_match"));
     assert!(tir.contains("required parameter `b` cannot appear after a defaulted parameter"));
 }
 

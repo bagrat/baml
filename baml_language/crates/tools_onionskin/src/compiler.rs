@@ -490,6 +490,9 @@ fn expr_desc_spans<'db>(
                 if i > 0 {
                     spans.push(DetailSpan::Code(", ".into()));
                 }
+                if let Some(label) = &arg.label {
+                    spans.push(DetailSpan::Code(format!("{label} = ")));
+                }
                 spans.extend(expr_desc_spans(arg.expr, body, inference));
             }
             spans.push(DetailSpan::Code(")".into()));
@@ -566,6 +569,9 @@ fn expr_desc_spans<'db>(
             for (i, arg) in args.iter().enumerate() {
                 if i > 0 {
                     spans.push(DetailSpan::Code(", ".into()));
+                }
+                if let Some(label) = &arg.label {
+                    spans.push(DetailSpan::Code(format!("{label} = ")));
                 }
                 spans.extend(expr_desc_spans(arg.expr, body, inference));
             }

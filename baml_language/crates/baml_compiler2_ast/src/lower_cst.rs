@@ -306,23 +306,38 @@ pub(crate) fn lower_params_with_defaults(
     defaults_allowed: bool,
 ) -> (Vec<Param>, FunctionDefaults) {
     let mut default_nodes = Vec::new();
-    let mut params: Vec<_> = pl
-        .params()
-        .enumerate()
-        .filter_map(|(idx, p)| {
-            let default_expr = p.default_expr_syntax();
-            if let Some(default_expr) = default_expr.clone() {
+    let mut params = Vec::new();
+    for p in pl.params() {
+        let default_expr = p.default_expr_syntax();
+        let lowered_param_idx = params.len();
+
+        match lower_param(&p, function_name, diags) {
+            Some(param) => {
+                if let Some(default_expr) = default_expr.clone() {
+                    if !defaults_allowed {
+                        diags.push(LoweringDiagnostic::UnsupportedParameterDefault {
+                            context: function_name.to_string(),
+                            span: default_expr.text_range(),
+                        });
+                    }
+                    default_nodes.push((lowered_param_idx, default_expr));
+                }
+                params.push(param);
+            }
+            None => {
+                let Some(default_expr) = default_expr else {
+                    continue;
+                };
                 if !defaults_allowed {
                     diags.push(LoweringDiagnostic::UnsupportedParameterDefault {
                         context: function_name.to_string(),
                         span: default_expr.text_range(),
                     });
                 }
-                default_nodes.push((idx, default_expr));
+                default_nodes.push((usize::MAX, default_expr));
             }
-            lower_param(&p, function_name, diags)
-        })
-        .collect();
+        }
+    }
 
     let param_names: Vec<Name> = params.iter().map(|p| p.name.clone()).collect();
     let (defaults, default_ids) =

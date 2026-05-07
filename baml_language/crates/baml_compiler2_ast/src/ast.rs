@@ -270,7 +270,8 @@ impl std::fmt::Display for TypeExpr {
                         write!(f, ", ")?;
                     }
                     if let Some(name) = &p.name {
-                        write!(f, "{}: {}", name.as_str(), p.ty)?;
+                        let optional = if p.optional { "?" } else { "" };
+                        write!(f, "{}{}: {}", name.as_str(), optional, p.ty)?;
                     } else {
                         write!(f, "{}", p.ty)?;
                     }

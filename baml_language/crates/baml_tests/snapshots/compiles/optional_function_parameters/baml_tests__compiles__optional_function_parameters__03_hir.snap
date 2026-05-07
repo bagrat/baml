@@ -7,37 +7,37 @@ class user.SearchService {
 }
 type user.NarrowSearcher = (query: string, filter?: string?) -> string[]
 type user.Searcher = (query: string, max_results?: int) -> int
-function user.AskDocs(query: string, max_results?: int, filter?: string) -> string  [llm] {
+function user.AskDocs(query: string, max_results: int = 10, filter: string = DefaultFilter()) -> string  [llm] {
   baml.llm.call_llm_function(TestClient, "AskDocs", map { "query": query, "max_results": max_results, "filter": filter })
 }
-function user.AskDocs$build_request(query: string, max_results?: int, filter?: string) -> baml.http.Request  [expr] {
+function user.AskDocs$build_request(query: string, max_results: int = 10, filter: string = DefaultFilter()) -> baml.http.Request  [expr] {
   baml.llm.build_request(TestClient, "AskDocs", map { "query": query, "max_results": max_results, "filter": filter })
 }
-function user.AskDocs$build_request_stream(query: string, max_results?: int, filter?: string) -> baml.http.Request  [expr] {
+function user.AskDocs$build_request_stream(query: string, max_results: int = 10, filter: string = DefaultFilter()) -> baml.http.Request  [expr] {
   baml.llm.build_request_stream(TestClient, "AskDocs", map { "query": query, "max_results": max_results, "filter": filter })
 }
 function user.AskDocs$parse(json: string) -> string  [expr] {
   baml.llm.parse("AskDocs", json)
 }
-function user.AskDocs$render_prompt(query: string, max_results?: int, filter?: string) -> baml.llm.PromptAst  [expr] {
+function user.AskDocs$render_prompt(query: string, max_results: int = 10, filter: string = DefaultFilter()) -> baml.llm.PromptAst  [expr] {
   baml.llm.render_prompt(TestClient, "AskDocs", map { "query": query, "max_results": max_results, "filter": filter })
 }
 function user.DefaultFilter() -> string  [expr] {
   {  } "none"
 }
-function user.Docs(self: ?, query: string, filter?: string?) -> string[]  [expr] {
+function user.Docs(self: ?, query: string, filter: string? = null) -> string[]  [expr] {
   {  } SearchDocs(query, filter = filter)
 }
-function user.HostEntry(query: string, max_results?: int, filter?: string?) -> int  [expr] {
+function user.HostEntry(query: string, max_results: int = 10, filter: string? = null) -> int  [expr] {
   {  } if (filter Eq null) {  } max_results else {  } max_results Add 100
 }
-function user.Run(self: ?, query: string, limit?: int) -> int  [expr] {
+function user.Run(self: ?, query: string, limit: int = 20) -> int  [expr] {
   {  } Search(query = query, max_results = limit, filter = self.base)
 }
-function user.Search(query: string, max_results?: int, filter?: string) -> int  [expr] {
+function user.Search(query: string, max_results: int = 10, filter: string = "none") -> int  [expr] {
   {  } max_results
 }
-function user.SearchDocs(query: string, max_results?: int, filter?: string?, chunk_size?: int) -> string[]  [expr] {
+function user.SearchDocs(query: string, max_results: int = 10, filter: string? = null, chunk_size: int = query.length()) -> string[]  [expr] {
   {  } [query]
 }
 function user.TestClient$new() -> ?  [expr] {

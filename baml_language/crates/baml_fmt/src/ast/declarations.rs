@@ -564,7 +564,15 @@ impl Printable for FunctionParam {
         };
 
         if let Some((equals, default)) = &self.default {
-            let (_, equals_trailing) = printer.trivia.get_for_range_split(equals.span());
+            let prev_token = self
+                .ty
+                .as_ref()
+                .map_or_else(|| self.name.span(), |(_, ty)| ty.rightmost_token());
+            let (_, prev_trailing) = printer.trivia.get_for_range_split(prev_token);
+            let (equals_leading, equals_trailing) =
+                printer.trivia.get_for_range_split(equals.span());
+            printer.print_trivia_squished(prev_trailing);
+            printer.print_trivia_squished(equals_leading);
             printer.print_str(" = ");
             printer.print_trivia_squished(equals_trailing);
             let leading = printer.trivia.get_leading_for_element(default);

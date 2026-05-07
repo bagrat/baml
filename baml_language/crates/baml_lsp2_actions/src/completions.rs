@@ -55,9 +55,11 @@ fn format_function_signature(db: &dyn Db, func_loc: FunctionLoc<'_>) -> String {
         .params
         .iter()
         .map(|param| {
+            let optional = if param.default.is_some() { "?" } else { "" };
             format!(
-                "{}: {}",
+                "{}{}: {}",
                 param.name.as_str(),
+                optional,
                 utils::display_type_expr(&param.ty)
             )
         })

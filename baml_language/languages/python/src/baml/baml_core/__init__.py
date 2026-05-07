@@ -230,7 +230,8 @@ def _build_kwargs(
     if len(args) > positional_limit:
         raise TypeError(
             f"got {len(args)} positional arguments but only "
-            f"{positional_limit} positional parameter names ({param_names!r})"
+            f"{positional_limit} positional parameter names "
+            f"({param_names[:positional_limit]!r})"
         )
     built: Dict[str, Any] = {}
     for name, value in zip(param_names, args):

@@ -345,6 +345,15 @@ use baml_compiler2_tir::{
 };
 use rustc_hash::FxHashMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MetadataScope {
+    Body(FileScopeId),
+    ParameterDefault(FileScopeId),
+}
+
+type ExprMetadataKey = (MetadataScope, AstExprId);
+type PatMetadataKey = (MetadataScope, AstPatId);
+
 struct LoweringContext<'db> {
     db: &'db dyn crate::Db,
     builder: MirBuilder,
@@ -355,38 +364,34 @@ struct LoweringContext<'db> {
     exit_block: BlockId,
 
     // Eagerly aggregated type maps from all scopes in the function.
-    // Key is (FileScopeId, AstExprId) to avoid collisions between lambda body
-    // arenas and their parent function body arenas (both start ExprIds at 0).
-    expr_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
-    pat_types: FxHashMap<(FileScopeId, AstPatId), Tir2Ty>,
-    // Member resolutions from TIR: (scope, ExprId) → MemberResolution
-    // Keyed by (FileScopeId, AstExprId) to avoid collisions between lambda body
-    // arenas and their parent function body arenas (both start ExprIds at 0).
-    resolutions:
-        FxHashMap<(FileScopeId, AstExprId), baml_compiler2_tir::inference::MemberResolution<'db>>,
+    // Keyed by metadata namespace plus arena ID to avoid collisions between
+    // function bodies, lambda bodies, and parameter-default arenas.
+    expr_types: FxHashMap<ExprMetadataKey, Tir2Ty>,
+    pat_types: FxHashMap<PatMetadataKey, Tir2Ty>,
+    // Member resolutions from TIR.
+    resolutions: FxHashMap<ExprMetadataKey, baml_compiler2_tir::inference::MemberResolution<'db>>,
     // Match expressions that TIR determined are exhaustive
-    exhaustive_matches: rustc_hash::FxHashSet<(FileScopeId, AstExprId)>,
+    exhaustive_matches: rustc_hash::FxHashSet<ExprMetadataKey>,
     // TIR-inferred root segment type for each multi-segment Path expression.
     // Used by lower_multi_segment_path_as_field_chain to get the correct root
     // type even when the MIR local was declared with a coarser type (e.g.
     // catch variables declared as BuiltinUnknown).
-    path_root_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
+    path_root_types: FxHashMap<ExprMetadataKey, Tir2Ty>,
     // Per-segment member resolutions for multi-segment local-rooted Path expressions.
     // Set by TIR's infer_local_rooted_path; indexed by (scope, Path ExprId).
     // path_member_resolutions[(scope, expr_id)][i] is the resolution for segments[i+1].
-    path_member_resolutions: FxHashMap<
-        (FileScopeId, AstExprId),
-        Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
-    >,
+    path_member_resolutions:
+        FxHashMap<ExprMetadataKey, Vec<baml_compiler2_tir::inference::MemberResolution<'db>>>,
     // Full-arity argument binding plans from TIR.
-    call_plans: FxHashMap<(FileScopeId, AstExprId), baml_compiler2_tir::inference::CallPlan>,
+    call_plans: FxHashMap<ExprMetadataKey, baml_compiler2_tir::inference::CallPlan>,
     // Function-value adapters from TIR checked coercions.
-    function_coercions:
-        FxHashMap<(FileScopeId, AstExprId), baml_compiler2_tir::inference::FunctionCoercion>,
+    function_coercions: FxHashMap<ExprMetadataKey, baml_compiler2_tir::inference::FunctionCoercion>,
 
     // The FileScopeId of the expression body currently being lowered.
     // Updated when descending into lambda bodies (Phase 3+).
     current_scope: FileScopeId,
+    // Metadata namespace for the expression arena currently being lowered.
+    current_metadata_scope: MetadataScope,
 
     // AST expression body and source map
     body: AstExprBody,
@@ -572,77 +577,102 @@ impl<'db> LoweringContext<'db> {
             .unwrap_or_else(|| index.scope_at_offset(func_span.start(), Some(&func_data.name)));
 
         // --- Eagerly aggregate expr_types, pat_types, resolutions, exhaustive_matches, path_root_types, and path_member_resolutions from all scopes ---
-        let mut expr_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty> = FxHashMap::default();
-        let mut pat_types: FxHashMap<(FileScopeId, AstPatId), Tir2Ty> = FxHashMap::default();
+        let mut expr_types: FxHashMap<ExprMetadataKey, Tir2Ty> = FxHashMap::default();
+        let mut pat_types: FxHashMap<PatMetadataKey, Tir2Ty> = FxHashMap::default();
         let mut resolutions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             baml_compiler2_tir::inference::MemberResolution<'db>,
         > = FxHashMap::default();
-        let mut exhaustive_matches: rustc_hash::FxHashSet<(FileScopeId, AstExprId)> =
+        let mut exhaustive_matches: rustc_hash::FxHashSet<ExprMetadataKey> =
             rustc_hash::FxHashSet::default();
-        let mut path_root_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty> = FxHashMap::default();
+        let mut path_root_types: FxHashMap<ExprMetadataKey, Tir2Ty> = FxHashMap::default();
         let mut path_member_resolutions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
         > = FxHashMap::default();
-        let mut call_plans: FxHashMap<
-            (FileScopeId, AstExprId),
-            baml_compiler2_tir::inference::CallPlan,
-        > = FxHashMap::default();
+        let mut call_plans: FxHashMap<ExprMetadataKey, baml_compiler2_tir::inference::CallPlan> =
+            FxHashMap::default();
         let mut function_coercions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             baml_compiler2_tir::inference::FunctionCoercion,
         > = FxHashMap::default();
 
-        let merge_scope =
-            |fsi: FileScopeId,
-             expr_types: &mut FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
-             pat_types: &mut FxHashMap<(FileScopeId, AstPatId), Tir2Ty>,
-             resolutions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::MemberResolution<'db>,
-            >,
-             exhaustive_matches: &mut rustc_hash::FxHashSet<(FileScopeId, AstExprId)>,
-             path_root_types: &mut FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
-             path_member_resolutions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
-            >,
-             call_plans: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::CallPlan,
-            >,
-             function_coercions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::FunctionCoercion,
-            >| {
-                let scope_id = index.scope_ids[fsi.index() as usize];
-                let inference = infer_scope_types(db, scope_id);
-                for (&expr_id, ty) in inference.iter_expressions() {
-                    expr_types.insert((fsi, expr_id), ty.clone());
-                }
-                for (&pat_id, ty) in inference.iter_bindings() {
-                    pat_types.insert((fsi, pat_id), ty.clone());
-                }
-                for (&expr_id, res) in inference.iter_resolutions() {
-                    resolutions.insert((fsi, expr_id), res.clone());
-                }
-                for &expr_id in inference.iter_exhaustive_matches() {
-                    exhaustive_matches.insert((fsi, expr_id));
-                }
-                for (&expr_id, ty) in inference.iter_path_root_types() {
-                    path_root_types.insert((fsi, expr_id), ty.clone());
-                }
-                for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
-                    path_member_resolutions.insert((fsi, expr_id), member_resolutions.clone());
-                }
-                for (&expr_id, plan) in inference.iter_call_plans() {
-                    call_plans.insert((fsi, expr_id), plan.clone());
-                }
-                for (&expr_id, coercion) in inference.iter_function_coercions() {
-                    function_coercions.insert((fsi, expr_id), coercion.clone());
-                }
-            };
+        let merge_scope = |fsi: FileScopeId,
+                           expr_types: &mut FxHashMap<ExprMetadataKey, Tir2Ty>,
+                           pat_types: &mut FxHashMap<PatMetadataKey, Tir2Ty>,
+                           resolutions: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::MemberResolution<'db>,
+        >,
+                           exhaustive_matches: &mut rustc_hash::FxHashSet<ExprMetadataKey>,
+                           path_root_types: &mut FxHashMap<ExprMetadataKey, Tir2Ty>,
+                           path_member_resolutions: &mut FxHashMap<
+            ExprMetadataKey,
+            Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
+        >,
+                           call_plans: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::CallPlan,
+        >,
+                           function_coercions: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::FunctionCoercion,
+        >| {
+            let scope_id = index.scope_ids[fsi.index() as usize];
+            let inference = infer_scope_types(db, scope_id);
+            let body_scope = MetadataScope::Body(fsi);
+            for (&expr_id, ty) in inference.iter_expressions() {
+                expr_types.insert((body_scope, expr_id), ty.clone());
+            }
+            for (&pat_id, ty) in inference.iter_bindings() {
+                pat_types.insert((body_scope, pat_id), ty.clone());
+            }
+            for (&expr_id, res) in inference.iter_resolutions() {
+                resolutions.insert((body_scope, expr_id), res.clone());
+            }
+            for &expr_id in inference.iter_exhaustive_matches() {
+                exhaustive_matches.insert((body_scope, expr_id));
+            }
+            for (&expr_id, ty) in inference.iter_path_root_types() {
+                path_root_types.insert((body_scope, expr_id), ty.clone());
+            }
+            for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
+                path_member_resolutions.insert((body_scope, expr_id), member_resolutions.clone());
+            }
+            for (&expr_id, plan) in inference.iter_call_plans() {
+                call_plans.insert((body_scope, expr_id), plan.clone());
+            }
+            for (&expr_id, coercion) in inference.iter_function_coercions() {
+                function_coercions.insert((body_scope, expr_id), coercion.clone());
+            }
+
+            let default_scope = MetadataScope::ParameterDefault(fsi);
+            for (&expr_id, ty) in inference.iter_default_expressions() {
+                expr_types.insert((default_scope, expr_id), ty.clone());
+            }
+            for (&pat_id, ty) in inference.iter_default_bindings() {
+                pat_types.insert((default_scope, pat_id), ty.clone());
+            }
+            for (&expr_id, res) in inference.iter_default_resolutions() {
+                resolutions.insert((default_scope, expr_id), res.clone());
+            }
+            for &expr_id in inference.iter_default_exhaustive_matches() {
+                exhaustive_matches.insert((default_scope, expr_id));
+            }
+            for (&expr_id, ty) in inference.iter_default_path_root_types() {
+                path_root_types.insert((default_scope, expr_id), ty.clone());
+            }
+            for (&expr_id, member_resolutions) in inference.iter_default_path_member_resolutions() {
+                path_member_resolutions
+                    .insert((default_scope, expr_id), member_resolutions.clone());
+            }
+            for (&expr_id, plan) in inference.iter_default_call_plans() {
+                call_plans.insert((default_scope, expr_id), plan.clone());
+            }
+            for (&expr_id, coercion) in inference.iter_default_function_coercions() {
+                function_coercions.insert((default_scope, expr_id), coercion.clone());
+            }
+        };
 
         // Include the function scope itself
         merge_scope(
@@ -755,6 +785,7 @@ impl<'db> LoweringContext<'db> {
             call_plans,
             function_coercions,
             current_scope: func_scope_id,
+            current_metadata_scope: MetadataScope::Body(func_scope_id),
             body: expr_body,
             source_map,
             file,
@@ -797,77 +828,102 @@ impl<'db> LoweringContext<'db> {
         let let_scope_id: FileScopeId = index.scope_at_offset(let_span.start(), Some(&let_name));
 
         // --- Eagerly aggregate expr_types, pat_types, resolutions, path_root_types, path_member_resolutions from let scope ---
-        let mut expr_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty> = FxHashMap::default();
-        let mut pat_types: FxHashMap<(FileScopeId, AstPatId), Tir2Ty> = FxHashMap::default();
+        let mut expr_types: FxHashMap<ExprMetadataKey, Tir2Ty> = FxHashMap::default();
+        let mut pat_types: FxHashMap<PatMetadataKey, Tir2Ty> = FxHashMap::default();
         let mut resolutions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             baml_compiler2_tir::inference::MemberResolution<'db>,
         > = FxHashMap::default();
-        let mut exhaustive_matches: rustc_hash::FxHashSet<(FileScopeId, AstExprId)> =
+        let mut exhaustive_matches: rustc_hash::FxHashSet<ExprMetadataKey> =
             rustc_hash::FxHashSet::default();
-        let mut path_root_types: FxHashMap<(FileScopeId, AstExprId), Tir2Ty> = FxHashMap::default();
+        let mut path_root_types: FxHashMap<ExprMetadataKey, Tir2Ty> = FxHashMap::default();
         let mut path_member_resolutions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
         > = FxHashMap::default();
-        let mut call_plans: FxHashMap<
-            (FileScopeId, AstExprId),
-            baml_compiler2_tir::inference::CallPlan,
-        > = FxHashMap::default();
+        let mut call_plans: FxHashMap<ExprMetadataKey, baml_compiler2_tir::inference::CallPlan> =
+            FxHashMap::default();
         let mut function_coercions: FxHashMap<
-            (FileScopeId, AstExprId),
+            ExprMetadataKey,
             baml_compiler2_tir::inference::FunctionCoercion,
         > = FxHashMap::default();
 
-        let merge_scope =
-            |fsi: FileScopeId,
-             expr_types: &mut FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
-             pat_types: &mut FxHashMap<(FileScopeId, AstPatId), Tir2Ty>,
-             resolutions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::MemberResolution<'db>,
-            >,
-             exhaustive_matches: &mut rustc_hash::FxHashSet<(FileScopeId, AstExprId)>,
-             path_root_types: &mut FxHashMap<(FileScopeId, AstExprId), Tir2Ty>,
-             path_member_resolutions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
-            >,
-             call_plans: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::CallPlan,
-            >,
-             function_coercions: &mut FxHashMap<
-                (FileScopeId, AstExprId),
-                baml_compiler2_tir::inference::FunctionCoercion,
-            >| {
-                let scope_id = index.scope_ids[fsi.index() as usize];
-                let inference = infer_scope_types(db, scope_id);
-                for (&expr_id, ty) in inference.iter_expressions() {
-                    expr_types.insert((fsi, expr_id), ty.clone());
-                }
-                for (&pat_id, ty) in inference.iter_bindings() {
-                    pat_types.insert((fsi, pat_id), ty.clone());
-                }
-                for (&expr_id, res) in inference.iter_resolutions() {
-                    resolutions.insert((fsi, expr_id), res.clone());
-                }
-                for &expr_id in inference.iter_exhaustive_matches() {
-                    exhaustive_matches.insert((fsi, expr_id));
-                }
-                for (&expr_id, ty) in inference.iter_path_root_types() {
-                    path_root_types.insert((fsi, expr_id), ty.clone());
-                }
-                for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
-                    path_member_resolutions.insert((fsi, expr_id), member_resolutions.clone());
-                }
-                for (&expr_id, plan) in inference.iter_call_plans() {
-                    call_plans.insert((fsi, expr_id), plan.clone());
-                }
-                for (&expr_id, coercion) in inference.iter_function_coercions() {
-                    function_coercions.insert((fsi, expr_id), coercion.clone());
-                }
-            };
+        let merge_scope = |fsi: FileScopeId,
+                           expr_types: &mut FxHashMap<ExprMetadataKey, Tir2Ty>,
+                           pat_types: &mut FxHashMap<PatMetadataKey, Tir2Ty>,
+                           resolutions: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::MemberResolution<'db>,
+        >,
+                           exhaustive_matches: &mut rustc_hash::FxHashSet<ExprMetadataKey>,
+                           path_root_types: &mut FxHashMap<ExprMetadataKey, Tir2Ty>,
+                           path_member_resolutions: &mut FxHashMap<
+            ExprMetadataKey,
+            Vec<baml_compiler2_tir::inference::MemberResolution<'db>>,
+        >,
+                           call_plans: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::CallPlan,
+        >,
+                           function_coercions: &mut FxHashMap<
+            ExprMetadataKey,
+            baml_compiler2_tir::inference::FunctionCoercion,
+        >| {
+            let scope_id = index.scope_ids[fsi.index() as usize];
+            let inference = infer_scope_types(db, scope_id);
+            let body_scope = MetadataScope::Body(fsi);
+            for (&expr_id, ty) in inference.iter_expressions() {
+                expr_types.insert((body_scope, expr_id), ty.clone());
+            }
+            for (&pat_id, ty) in inference.iter_bindings() {
+                pat_types.insert((body_scope, pat_id), ty.clone());
+            }
+            for (&expr_id, res) in inference.iter_resolutions() {
+                resolutions.insert((body_scope, expr_id), res.clone());
+            }
+            for &expr_id in inference.iter_exhaustive_matches() {
+                exhaustive_matches.insert((body_scope, expr_id));
+            }
+            for (&expr_id, ty) in inference.iter_path_root_types() {
+                path_root_types.insert((body_scope, expr_id), ty.clone());
+            }
+            for (&expr_id, member_resolutions) in inference.iter_path_member_resolutions() {
+                path_member_resolutions.insert((body_scope, expr_id), member_resolutions.clone());
+            }
+            for (&expr_id, plan) in inference.iter_call_plans() {
+                call_plans.insert((body_scope, expr_id), plan.clone());
+            }
+            for (&expr_id, coercion) in inference.iter_function_coercions() {
+                function_coercions.insert((body_scope, expr_id), coercion.clone());
+            }
+
+            let default_scope = MetadataScope::ParameterDefault(fsi);
+            for (&expr_id, ty) in inference.iter_default_expressions() {
+                expr_types.insert((default_scope, expr_id), ty.clone());
+            }
+            for (&pat_id, ty) in inference.iter_default_bindings() {
+                pat_types.insert((default_scope, pat_id), ty.clone());
+            }
+            for (&expr_id, res) in inference.iter_default_resolutions() {
+                resolutions.insert((default_scope, expr_id), res.clone());
+            }
+            for &expr_id in inference.iter_default_exhaustive_matches() {
+                exhaustive_matches.insert((default_scope, expr_id));
+            }
+            for (&expr_id, ty) in inference.iter_default_path_root_types() {
+                path_root_types.insert((default_scope, expr_id), ty.clone());
+            }
+            for (&expr_id, member_resolutions) in inference.iter_default_path_member_resolutions() {
+                path_member_resolutions
+                    .insert((default_scope, expr_id), member_resolutions.clone());
+            }
+            for (&expr_id, plan) in inference.iter_default_call_plans() {
+                call_plans.insert((default_scope, expr_id), plan.clone());
+            }
+            for (&expr_id, coercion) in inference.iter_default_function_coercions() {
+                function_coercions.insert((default_scope, expr_id), coercion.clone());
+            }
+        };
 
         // Include the let scope itself
         merge_scope(
@@ -953,6 +1009,7 @@ impl<'db> LoweringContext<'db> {
             call_plans,
             function_coercions,
             current_scope: let_scope_id,
+            current_metadata_scope: MetadataScope::Body(let_scope_id),
             body: expr_body,
             source_map,
             file,
@@ -1169,10 +1226,18 @@ impl<'db> LoweringContext<'db> {
     }
 
     /// Get the `baml_type::Ty` for an expression by looking up in the aggregated map
-    /// and converting from TIR Ty. Uses `current_scope` as the `FileScopeId` key.
+    /// and converting from TIR Ty. Uses `current_metadata_scope` as the arena namespace.
+    fn expr_metadata_key(&self, expr_id: AstExprId) -> ExprMetadataKey {
+        (self.current_metadata_scope, expr_id)
+    }
+
+    fn pat_metadata_key(&self, pat_id: AstPatId) -> PatMetadataKey {
+        (self.current_metadata_scope, pat_id)
+    }
+
     fn expr_ty(&self, expr_id: AstExprId) -> Ty {
         self.expr_types
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .map(|ty| convert_tir2_ty(ty, &self.resolved_aliases))
             .unwrap_or(Ty::Void {
                 attr: TyAttr::default(),
@@ -1182,7 +1247,7 @@ impl<'db> LoweringContext<'db> {
     /// Get the `baml_type::Ty` for a pattern binding
     fn pat_ty(&self, pat_id: AstPatId) -> Ty {
         self.pat_types
-            .get(&(self.current_scope, pat_id))
+            .get(&self.pat_metadata_key(pat_id))
             .map(|ty| convert_tir2_ty(ty, &self.resolved_aliases))
             .unwrap_or(Ty::Void {
                 attr: TyAttr::default(),
@@ -1193,7 +1258,7 @@ impl<'db> LoweringContext<'db> {
     /// Returns `None` if no root type was recorded (e.g. single-segment paths).
     fn path_root_ty(&self, expr_id: AstExprId) -> Option<Ty> {
         self.path_root_types
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .map(|ty| convert_tir2_ty(ty, &self.resolved_aliases))
     }
 
@@ -1440,7 +1505,10 @@ impl LoweringContext<'_> {
         let saved_body = std::mem::replace(&mut self.body, defaults.exprs.clone());
         let saved_source_map =
             std::mem::replace(&mut self.source_map, Some(defaults.source_map.clone()));
+        let saved_metadata_scope = self.current_metadata_scope;
+        self.current_metadata_scope = MetadataScope::ParameterDefault(self.current_scope);
         self.lower_expr(expr_id, dest);
+        self.current_metadata_scope = saved_metadata_scope;
         self.source_map = saved_source_map;
         self.body = saved_body;
     }
@@ -1681,6 +1749,7 @@ impl LoweringContext<'_> {
         let saved_catch_context = self.catch_context.take();
         let saved_watched_locals = std::mem::take(&mut self.watched_locals_stack);
         let saved_current_scope = self.current_scope;
+        let saved_metadata_scope = self.current_metadata_scope;
         // NOTE: synthetic_name_counts is intentionally NOT saved — its counter
         // keeps incrementing across the whole function for uniqueness.
         //
@@ -1698,6 +1767,7 @@ impl LoweringContext<'_> {
         // Always use Some(map) — even for empty HIR captures — so that
         // add_transitive_capture can extend it at runtime.
         self.current_scope = lambda_scope_id;
+        self.current_metadata_scope = MetadataScope::Body(lambda_scope_id);
         self.capture_indices = Some(lambda_capture_indices);
 
         // Set up a fresh builder with the correct arity.
@@ -1807,6 +1877,7 @@ impl LoweringContext<'_> {
         self.catch_context = saved_catch_context;
         self.watched_locals_stack = saved_watched_locals;
         self.current_scope = saved_current_scope;
+        self.current_metadata_scope = saved_metadata_scope;
         self.capture_indices = saved_capture_indices;
         // Restore parent's pending_lambdas (siblings of this lambda).
         self.pending_lambdas = saved_pending_lambdas;
@@ -1922,7 +1993,7 @@ impl LoweringContext<'_> {
     fn lower_expr(&mut self, expr_id: AstExprId, dest: Place) {
         if let Some(coercion) = self
             .function_coercions
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .cloned()
         {
             self.lower_optional_function_adapter(expr_id, coercion, dest);
@@ -2103,7 +2174,7 @@ impl<'db> LoweringContext<'db> {
             // moves resolutions from the flat map into path_member_resolutions.
             if let Some(member_resolutions) = self
                 .path_member_resolutions
-                .get(&(self.current_scope, expr_id))
+                .get(&self.expr_metadata_key(expr_id))
                 .cloned()
             {
                 use baml_compiler2_tir::inference::MemberResolution;
@@ -2181,7 +2252,7 @@ impl<'db> LoweringContext<'db> {
             // like baml.fs.open, baml.env.get, etc.).
             if let Some(resolution) = self
                 .resolutions
-                .get(&(self.current_scope, expr_id))
+                .get(&self.expr_metadata_key(expr_id))
                 .cloned()
             {
                 use baml_compiler2_tir::inference::MemberResolution;
@@ -2244,7 +2315,7 @@ impl<'db> LoweringContext<'db> {
             // Check for enum variant (e.g. Status.Active lowered to Path(["Status","Active"]))
             if let Some(Tir2Ty::EnumVariant(qtn, variant, _)) = self
                 .expr_types
-                .get(&(self.current_scope, expr_id))
+                .get(&self.expr_metadata_key(expr_id))
                 .cloned()
                 .as_ref()
             {
@@ -2314,7 +2385,10 @@ impl<'db> LoweringContext<'db> {
                 // If TIR recorded a type for this expr, it was handled as a package
                 // path intermediate (e.g. `baml` in `baml.HttpMethod.Get`). Emit a
                 // null placeholder — the outer FieldAccess will produce the real value.
-                if self.expr_types.contains_key(&(self.current_scope, expr_id)) {
+                if self
+                    .expr_types
+                    .contains_key(&self.expr_metadata_key(expr_id))
+                {
                     self.builder
                         .assign(dest, Rvalue::Use(Operand::Constant(Constant::Null)));
                 } else {
@@ -2466,7 +2540,7 @@ impl<'db> LoweringContext<'db> {
         // Check if this expression's type is EnumVariant
         if let Some(Tir2Ty::EnumVariant(_qtn, variant, _)) = self
             .expr_types
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .cloned()
             .as_ref()
         {
@@ -2921,16 +2995,28 @@ impl LoweringContext<'_> {
 
 impl LoweringContext<'_> {
     fn lower_call_arg_operands(&mut self, expr_id: AstExprId, args: &[AstExprId]) -> Vec<Operand> {
-        let Some(plan) = self.call_plans.get(&(self.current_scope, expr_id)).cloned() else {
+        let Some(plan) = self
+            .call_plans
+            .get(&self.expr_metadata_key(expr_id))
+            .cloned()
+        else {
             return args.iter().map(|&a| self.lower_to_operand(a)).collect();
         };
+
+        let provided_args: Vec<_> = plan.provided_args().collect();
+        let mut lowered_args = FxHashMap::default();
+        for &arg in args {
+            if provided_args.contains(&arg) {
+                lowered_args.insert(arg, self.lower_to_operand(arg));
+            }
+        }
 
         plan.bindings
             .into_iter()
             .map(|binding| match binding {
-                baml_compiler2_tir::inference::ParamBinding::Provided { arg, .. } => {
-                    self.lower_to_operand(arg)
-                }
+                baml_compiler2_tir::inference::ParamBinding::Provided { arg, .. } => lowered_args
+                    .remove(&arg)
+                    .unwrap_or_else(|| self.lower_to_operand(arg)),
                 baml_compiler2_tir::inference::ParamBinding::OmittedDefault { .. } => {
                     Operand::Constant(Constant::OmittedArg)
                 }
@@ -2960,204 +3046,210 @@ impl LoweringContext<'_> {
         // Check if callee is a method call (MemberAccess or multi-segment Path with a
         // MemberResolution::BoundMethod/UnboundMethod/Free). Field and Variant resolutions are not callable.
         // If the base is a real value (not a package namespace), prepend it as self.
-        let (callee_operand, arg_operands) = if let AstExpr::MemberAccess { base, .. } =
-            &callee_expr
-        {
-            if self
-                .resolutions
-                .get(&(self.current_scope, callee))
-                .is_some_and(|r| {
-                    use baml_compiler2_tir::inference::MemberResolution;
-                    matches!(
-                        r,
-                        MemberResolution::BoundMethod { .. }
-                            | MemberResolution::UnboundMethod { .. }
-                            | MemberResolution::Free { .. }
-                    )
-                })
-            {
-                // Check if base is a value receiver or a package path.
-                // Package paths have Unknown type in TIR (baml, baml.Array, etc.)
-                let base_is_value = self
-                    .expr_types
-                    .get(&(self.current_scope, *base))
-                    .map(|ty| !matches!(ty, Tir2Ty::Unknown { .. }))
-                    .unwrap_or(false);
-                // Check if the resolved method expects a `self` receiver.
-                // Static methods (e.g. StreamCache.new) have no `self` param
-                // and must not get the class reference prepended as an argument.
-                let method_takes_self = {
-                    use baml_compiler2_tir::inference::MemberResolution;
-                    self.resolutions
-                        .get(&(self.current_scope, callee))
-                        .is_some_and(|r| match r {
-                            MemberResolution::BoundMethod { func_loc, .. }
-                            | MemberResolution::UnboundMethod { func_loc, .. }
-                            | MemberResolution::Free { func_loc } => {
-                                let sig =
-                                    baml_compiler2_ppir::function_signature(self.db, *func_loc);
-                                sig.params
-                                    .first()
-                                    .is_some_and(|param| param.name.as_str() == "self")
-                            }
-                            _ => false,
-                        })
-                };
-                if base_is_value && method_takes_self {
-                    // Instance method call: arr.length() — prepend receiver as self.
-                    // For immediate calls, emit the callee as a plain function constant
-                    // (not MakeBoundMethod) since the receiver is passed explicitly as self.
-                    let receiver_op = self.lower_to_operand(*base);
-                    let callee_op = {
-                        let resolution =
-                            self.resolutions.get(&(self.current_scope, callee)).cloned();
-                        match resolution
-                            .as_ref()
-                            .and_then(|r| resolution_to_item_ref(self.db, r))
-                        {
-                            Some(item) => Operand::Constant(Constant::Function(item)),
-                            None => self.lower_to_operand(callee),
-                        }
-                    };
-                    let mut all_args = vec![receiver_op];
-                    all_args.extend(self.lower_call_arg_operands(expr_id, args));
-                    (callee_op, all_args)
-                } else {
-                    // Non-self method or package function reference:
-                    // e.g. Factory<int>.create(42), baml.Array.length(array).
-                    // Resolve the callee as a plain function constant using
-                    // resolution_to_item_ref to avoid lower_member_access emitting
-                    // MakeBoundMethod (which would try to load the base type as a
-                    // runtime value).
-                    let callee_op = {
-                        let resolution =
-                            self.resolutions.get(&(self.current_scope, callee)).cloned();
-                        match resolution
-                            .as_ref()
-                            .and_then(|r| resolution_to_item_ref(self.db, r))
-                        {
-                            Some(item) => Operand::Constant(Constant::Function(item)),
-                            None => self.lower_to_operand(callee),
-                        }
-                    };
-                    (callee_op, self.lower_call_arg_operands(expr_id, args))
-                }
-            } else {
-                let callee_op = self.lower_to_operand(callee);
-                (callee_op, self.lower_call_arg_operands(expr_id, args))
-            }
-        } else if let AstExpr::Path(segments) = &callee_expr {
-            // Check path_member_resolutions first (local-rooted paths like `self.method()`
-            // or `obj.field.method()`). The last resolution determines if the final segment
-            // is a method call (e.g. for `user.profile.items.slice`, resolutions are
-            // [Field{profile}, Field{items}, Method{slice}] — last() is Method).
-            let is_local_method = segments.len() >= 2
-                && self
-                    .path_member_resolutions
-                    .get(&(self.current_scope, callee))
-                    .and_then(|resolutions| resolutions.last())
-                    .is_some_and(|r| {
-                        use baml_compiler2_tir::inference::MemberResolution;
-                        matches!(
-                            r,
-                            MemberResolution::BoundMethod { .. }
-                                | MemberResolution::UnboundMethod { .. }
-                        )
-                    });
-            // Also check flat resolutions (package-path method call, kept for compatibility).
-            let is_pkg_method = !is_local_method
-                && segments.len() >= 2
-                && self
+        let (callee_operand, arg_operands) =
+            if let AstExpr::MemberAccess { base, .. } = &callee_expr {
+                if self
                     .resolutions
-                    .get(&(self.current_scope, callee))
+                    .get(&self.expr_metadata_key(callee))
                     .is_some_and(|r| {
                         use baml_compiler2_tir::inference::MemberResolution;
                         matches!(
                             r,
                             MemberResolution::BoundMethod { .. }
                                 | MemberResolution::UnboundMethod { .. }
+                                | MemberResolution::Free { .. }
                         )
-                    });
-
-            if is_local_method {
-                // Multi-segment path callee with a local-rooted Method resolution.
-                // The last segment is the method; segments[0..n-1] form the receiver.
-                // e.g. `self.method()` → receiver=self, `user.profile.items.slice()` → receiver=user.profile.items.
-                //
-                // For immediate calls we emit the callee as a plain function constant
-                // (not MakeBoundMethod) since the receiver is passed explicitly as self.
-                let receiver_segments = &segments[..segments.len() - 1];
-                let method_resolution = self
-                    .path_member_resolutions
-                    .get(&(self.current_scope, callee))
-                    .and_then(|resolutions| resolutions.last())
-                    .cloned();
-                let callee_op = match method_resolution
-                    .as_ref()
-                    .and_then(|r| resolution_to_item_ref(self.db, r))
+                    })
                 {
-                    Some(item) => Operand::Constant(Constant::Function(item)),
-                    None => self.lower_to_operand(callee),
-                };
-                let receiver_op = if receiver_segments.len() == 1 {
-                    // Simple local variable receiver (e.g. `self`).
-                    if let Some(&recv_local) = self.locals.get(&receiver_segments[0]) {
-                        Operand::Copy(Place::Local(recv_local))
-                    } else if let Some(cap_idx) =
-                        self.capture_index_for_name_at(callee, &receiver_segments[0])
-                    {
-                        Operand::Copy(Place::Capture(cap_idx))
+                    // Check if base is a value receiver or a package path.
+                    // Package paths have Unknown type in TIR (baml, baml.Array, etc.)
+                    let base_is_value = self
+                        .expr_types
+                        .get(&self.expr_metadata_key(*base))
+                        .map(|ty| !matches!(ty, Tir2Ty::Unknown { .. }))
+                        .unwrap_or(false);
+                    // Check if the resolved method expects a `self` receiver.
+                    // Static methods (e.g. StreamCache.new) have no `self` param
+                    // and must not get the class reference prepended as an argument.
+                    let method_takes_self = {
+                        use baml_compiler2_tir::inference::MemberResolution;
+                        self.resolutions
+                            .get(&self.expr_metadata_key(callee))
+                            .is_some_and(|r| match r {
+                                MemberResolution::BoundMethod { func_loc, .. }
+                                | MemberResolution::UnboundMethod { func_loc, .. }
+                                | MemberResolution::Free { func_loc } => {
+                                    let sig =
+                                        baml_compiler2_ppir::function_signature(self.db, *func_loc);
+                                    sig.params
+                                        .first()
+                                        .is_some_and(|param| param.name.as_str() == "self")
+                                }
+                                _ => false,
+                            })
+                    };
+                    if base_is_value && method_takes_self {
+                        // Instance method call: arr.length() — prepend receiver as self.
+                        // For immediate calls, emit the callee as a plain function constant
+                        // (not MakeBoundMethod) since the receiver is passed explicitly as self.
+                        let receiver_op = self.lower_to_operand(*base);
+                        let callee_op = {
+                            let resolution = self
+                                .resolutions
+                                .get(&self.expr_metadata_key(callee))
+                                .cloned();
+                            match resolution
+                                .as_ref()
+                                .and_then(|r| resolution_to_item_ref(self.db, r))
+                            {
+                                Some(item) => Operand::Constant(Constant::Function(item)),
+                                None => self.lower_to_operand(callee),
+                            }
+                        };
+                        let mut all_args = vec![receiver_op];
+                        all_args.extend(self.lower_call_arg_operands(expr_id, args));
+                        (callee_op, all_args)
                     } else {
-                        Operand::Constant(Constant::Null)
+                        // Non-self method or package function reference:
+                        // e.g. Factory<int>.create(42), baml.Array.length(array).
+                        // Resolve the callee as a plain function constant using
+                        // resolution_to_item_ref to avoid lower_member_access emitting
+                        // MakeBoundMethod (which would try to load the base type as a
+                        // runtime value).
+                        let callee_op = {
+                            let resolution = self
+                                .resolutions
+                                .get(&self.expr_metadata_key(callee))
+                                .cloned();
+                            match resolution
+                                .as_ref()
+                                .and_then(|r| resolution_to_item_ref(self.db, r))
+                            {
+                                Some(item) => Operand::Constant(Constant::Function(item)),
+                                None => self.lower_to_operand(callee),
+                            }
+                        };
+                        (callee_op, self.lower_call_arg_operands(expr_id, args))
                     }
                 } else {
-                    // Multi-segment receiver (e.g. `user.profile.items`): lower as field chain.
-                    let recv_ty = self.expr_ty(callee); // approximation; actual type not critical here
-                    let recv_local = self.builder.temp(recv_ty);
-                    self.lower_multi_segment_path_as_field_chain(
-                        callee,
-                        receiver_segments,
-                        Place::local(recv_local),
-                    );
-                    Operand::Copy(Place::local(recv_local))
-                };
-                let mut all_args = vec![receiver_op];
-                all_args.extend(self.lower_call_arg_operands(expr_id, args));
-                (callee_op, all_args)
-            } else if is_pkg_method {
-                // Package-path method call (via flat resolutions): same treatment.
-                // For immediate calls, emit the callee as a plain function constant
-                // (not MakeBoundMethod) since the receiver is passed explicitly as self.
-                let flat_resolution = self.resolutions.get(&(self.current_scope, callee)).cloned();
-                let callee_op = match flat_resolution
-                    .as_ref()
-                    .and_then(|r| resolution_to_item_ref(self.db, r))
-                {
-                    Some(item) => Operand::Constant(Constant::Function(item)),
-                    None => self.lower_to_operand(callee),
-                };
-                let first_seg = &segments[0];
-                let receiver_op = if let Some(&receiver_local) = self.locals.get(first_seg) {
-                    Some(Operand::Copy(Place::Local(receiver_local)))
-                } else {
-                    self.capture_index_for_name_at(callee, first_seg)
-                        .map(|cap_idx| Operand::Copy(Place::Capture(cap_idx)))
-                };
-                if let Some(receiver_op) = receiver_op {
+                    let callee_op = self.lower_to_operand(callee);
+                    (callee_op, self.lower_call_arg_operands(expr_id, args))
+                }
+            } else if let AstExpr::Path(segments) = &callee_expr {
+                // Check path_member_resolutions first (local-rooted paths like `self.method()`
+                // or `obj.field.method()`). The last resolution determines if the final segment
+                // is a method call (e.g. for `user.profile.items.slice`, resolutions are
+                // [Field{profile}, Field{items}, Method{slice}] — last() is Method).
+                let is_local_method = segments.len() >= 2
+                    && self
+                        .path_member_resolutions
+                        .get(&self.expr_metadata_key(callee))
+                        .and_then(|resolutions| resolutions.last())
+                        .is_some_and(|r| {
+                            use baml_compiler2_tir::inference::MemberResolution;
+                            matches!(
+                                r,
+                                MemberResolution::BoundMethod { .. }
+                                    | MemberResolution::UnboundMethod { .. }
+                            )
+                        });
+                // Also check flat resolutions (package-path method call, kept for compatibility).
+                let is_pkg_method = !is_local_method
+                    && segments.len() >= 2
+                    && self
+                        .resolutions
+                        .get(&self.expr_metadata_key(callee))
+                        .is_some_and(|r| {
+                            use baml_compiler2_tir::inference::MemberResolution;
+                            matches!(
+                                r,
+                                MemberResolution::BoundMethod { .. }
+                                    | MemberResolution::UnboundMethod { .. }
+                            )
+                        });
+
+                if is_local_method {
+                    // Multi-segment path callee with a local-rooted Method resolution.
+                    // The last segment is the method; segments[0..n-1] form the receiver.
+                    // e.g. `self.method()` → receiver=self, `user.profile.items.slice()` → receiver=user.profile.items.
+                    //
+                    // For immediate calls we emit the callee as a plain function constant
+                    // (not MakeBoundMethod) since the receiver is passed explicitly as self.
+                    let receiver_segments = &segments[..segments.len() - 1];
+                    let method_resolution = self
+                        .path_member_resolutions
+                        .get(&self.expr_metadata_key(callee))
+                        .and_then(|resolutions| resolutions.last())
+                        .cloned();
+                    let callee_op = match method_resolution
+                        .as_ref()
+                        .and_then(|r| resolution_to_item_ref(self.db, r))
+                    {
+                        Some(item) => Operand::Constant(Constant::Function(item)),
+                        None => self.lower_to_operand(callee),
+                    };
+                    let receiver_op = if receiver_segments.len() == 1 {
+                        // Simple local variable receiver (e.g. `self`).
+                        if let Some(&recv_local) = self.locals.get(&receiver_segments[0]) {
+                            Operand::Copy(Place::Local(recv_local))
+                        } else if let Some(cap_idx) =
+                            self.capture_index_for_name_at(callee, &receiver_segments[0])
+                        {
+                            Operand::Copy(Place::Capture(cap_idx))
+                        } else {
+                            Operand::Constant(Constant::Null)
+                        }
+                    } else {
+                        // Multi-segment receiver (e.g. `user.profile.items`): lower as field chain.
+                        let recv_ty = self.expr_ty(callee); // approximation; actual type not critical here
+                        let recv_local = self.builder.temp(recv_ty);
+                        self.lower_multi_segment_path_as_field_chain(
+                            callee,
+                            receiver_segments,
+                            Place::local(recv_local),
+                        );
+                        Operand::Copy(Place::local(recv_local))
+                    };
                     let mut all_args = vec![receiver_op];
                     all_args.extend(self.lower_call_arg_operands(expr_id, args));
                     (callee_op, all_args)
+                } else if is_pkg_method {
+                    // Package-path method call (via flat resolutions): same treatment.
+                    // For immediate calls, emit the callee as a plain function constant
+                    // (not MakeBoundMethod) since the receiver is passed explicitly as self.
+                    let flat_resolution = self
+                        .resolutions
+                        .get(&self.expr_metadata_key(callee))
+                        .cloned();
+                    let callee_op = match flat_resolution
+                        .as_ref()
+                        .and_then(|r| resolution_to_item_ref(self.db, r))
+                    {
+                        Some(item) => Operand::Constant(Constant::Function(item)),
+                        None => self.lower_to_operand(callee),
+                    };
+                    let first_seg = &segments[0];
+                    let receiver_op = if let Some(&receiver_local) = self.locals.get(first_seg) {
+                        Some(Operand::Copy(Place::Local(receiver_local)))
+                    } else {
+                        self.capture_index_for_name_at(callee, first_seg)
+                            .map(|cap_idx| Operand::Copy(Place::Capture(cap_idx)))
+                    };
+                    if let Some(receiver_op) = receiver_op {
+                        let mut all_args = vec![receiver_op];
+                        all_args.extend(self.lower_call_arg_operands(expr_id, args));
+                        (callee_op, all_args)
+                    } else {
+                        (callee_op, self.lower_call_arg_operands(expr_id, args))
+                    }
                 } else {
+                    let callee_op = self.lower_to_operand(callee);
                     (callee_op, self.lower_call_arg_operands(expr_id, args))
                 }
             } else {
                 let callee_op = self.lower_to_operand(callee);
                 (callee_op, self.lower_call_arg_operands(expr_id, args))
-            }
-        } else {
-            let callee_op = self.lower_to_operand(callee);
-            (callee_op, self.lower_call_arg_operands(expr_id, args))
-        };
+            };
 
         let target = self.builder.create_block();
         let unwind = self.catch_context.as_ref().map(|c| c.unwind_target);
@@ -3266,7 +3358,7 @@ impl LoweringContext<'_> {
                 use baml_compiler2_tir::inference::MemberResolution;
                 let from_pmr = self
                     .path_member_resolutions
-                    .get(&(self.current_scope, callee))
+                    .get(&self.expr_metadata_key(callee))
                     .and_then(|resolutions| resolutions.last())
                     .and_then(|res| match res {
                         MemberResolution::Free { func_loc } => Some(*func_loc),
@@ -3278,7 +3370,7 @@ impl LoweringContext<'_> {
                     from_pmr
                 } else {
                     self.resolutions
-                        .get(&(self.current_scope, callee))
+                        .get(&self.expr_metadata_key(callee))
                         .and_then(|res| match res {
                             MemberResolution::Free { func_loc } => Some(*func_loc),
                             MemberResolution::BoundMethod { func_loc, .. }
@@ -3300,7 +3392,7 @@ impl LoweringContext<'_> {
         // ── NEW: MemberAccess callee (e.g. f.read, sock.recv) ──────────────────
         if let AstExpr::MemberAccess { .. } = &self.body.exprs[callee] {
             use baml_compiler2_tir::inference::MemberResolution;
-            if let Some(resolution) = self.resolutions.get(&(self.current_scope, callee)) {
+            if let Some(resolution) = self.resolutions.get(&self.expr_metadata_key(callee)) {
                 let func_loc = match resolution {
                     MemberResolution::BoundMethod { func_loc, .. }
                     | MemberResolution::UnboundMethod { func_loc, .. } => Some(*func_loc),
@@ -3348,7 +3440,7 @@ impl LoweringContext<'_> {
                 use baml_compiler2_tir::inference::MemberResolution;
                 let from_pmr = self
                     .path_member_resolutions
-                    .get(&(self.current_scope, callee))
+                    .get(&self.expr_metadata_key(callee))
                     .and_then(|resolutions| resolutions.last())
                     .and_then(|res| match res {
                         MemberResolution::Free { func_loc } => Some(*func_loc),
@@ -3360,7 +3452,7 @@ impl LoweringContext<'_> {
                     from_pmr
                 } else {
                     self.resolutions
-                        .get(&(self.current_scope, callee))
+                        .get(&self.expr_metadata_key(callee))
                         .and_then(|res| match res {
                             MemberResolution::Free { func_loc } => Some(*func_loc),
                             MemberResolution::BoundMethod { func_loc, .. }
@@ -3662,7 +3754,7 @@ impl LoweringContext<'_> {
         // existing lowering paths below.
         if let Some(resolution) = self
             .resolutions
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .cloned()
         {
             use baml_compiler2_tir::inference::MemberResolution;
@@ -3702,7 +3794,7 @@ impl LoweringContext<'_> {
         // Check if TIR resolved this to an enum variant (e.g. baml.HttpMethod.Get via package path)
         if let Some(Tir2Ty::EnumVariant(qtn, variant, _)) = self
             .expr_types
-            .get(&(self.current_scope, expr_id))
+            .get(&self.expr_metadata_key(expr_id))
             .cloned()
             .as_ref()
         {
@@ -3728,10 +3820,11 @@ impl LoweringContext<'_> {
         // concrete type, this is a real field access whose field type happens to be
         // Unknown (unresolved type annotation). In that case, fall through to emit
         // the field projection.
-        if let Some(Tir2Ty::Unknown { .. }) = self.expr_types.get(&(self.current_scope, expr_id)) {
+        if let Some(Tir2Ty::Unknown { .. }) = self.expr_types.get(&self.expr_metadata_key(expr_id))
+        {
             let base_is_also_unknown = self
                 .expr_types
-                .get(&(self.current_scope, base))
+                .get(&self.expr_metadata_key(base))
                 .map(|ty| matches!(ty, Tir2Ty::Unknown { .. }))
                 .unwrap_or(true);
             if base_is_also_unknown {
@@ -4163,7 +4256,7 @@ impl LoweringContext<'_> {
                             self.resolve_type_annotation(narrow)
                         } else {
                             self.pat_types
-                                .get(&(self.current_scope, binding))
+                                .get(&self.pat_metadata_key(binding))
                                 .map(|ty| convert_tir2_ty(ty, &self.resolved_aliases))
                                 .unwrap_or_else(|| self.builder.local_ty(elem_local))
                         };
@@ -4650,7 +4743,7 @@ impl LoweringContext<'_> {
     ) {
         let is_exhaustive = self
             .exhaustive_matches
-            .contains(&(self.current_scope, expr_id));
+            .contains(&self.expr_metadata_key(expr_id));
 
         // If scrutinee is a simple variable reference, reuse the local directly
         // instead of copying into a temp (matches MIR1 behavior).
@@ -4787,12 +4880,12 @@ impl LoweringContext<'_> {
                     // detect via TIR.
                     AstPattern::Type(AstTypeExpr::Path { .. })
                         if matches!(
-                            this.pat_types.get(&(this.current_scope, atom_id)),
+                            this.pat_types.get(&this.pat_metadata_key(atom_id)),
                             Some(Tir2Ty::EnumVariant(_, _, _))
                         ) =>
                     {
                         let Some(Tir2Ty::EnumVariant(qtn, variant, _)) =
-                            this.pat_types.get(&(this.current_scope, atom_id))
+                            this.pat_types.get(&this.pat_metadata_key(atom_id))
                         else {
                             unreachable!("guarded by matches! above");
                         };
@@ -5281,7 +5374,7 @@ impl LoweringContext<'_> {
                     let ty = ty.clone();
                     let annotation_ty = self
                         .pat_types
-                        .get(&(self.current_scope, sub_pat))
+                        .get(&self.pat_metadata_key(sub_pat))
                         .map(|tir_ty| convert_tir2_ty(tir_ty, &self.resolved_aliases))
                         .unwrap_or_else(|| self.resolve_type_annotation(&ty));
                     self.emit_is_type_branch(scrutinee, annotation_ty, next, failure);
@@ -5300,7 +5393,7 @@ impl LoweringContext<'_> {
                 self.builder.goto(success);
             }
             AstPattern::Bind { .. } => {
-                if let Some(tir_ty) = self.pat_types.get(&(self.current_scope, pat_id)).cloned() {
+                if let Some(tir_ty) = self.pat_types.get(&self.pat_metadata_key(pat_id)).cloned() {
                     let resolved = self.resolved_aliases.convert(&tir_ty);
                     self.emit_is_type_branch(scrutinee, resolved, success, failure);
                 } else {
@@ -5342,12 +5435,12 @@ impl LoweringContext<'_> {
                 }
                 AstTypeExpr::Path { .. }
                     if matches!(
-                        self.pat_types.get(&(self.current_scope, pat_id)),
+                        self.pat_types.get(&self.pat_metadata_key(pat_id)),
                         Some(Tir2Ty::EnumVariant(_, _, _))
                     ) =>
                 {
                     let Some(Tir2Ty::EnumVariant(qtn, variant, _)) =
-                        self.pat_types.get(&(self.current_scope, pat_id))
+                        self.pat_types.get(&self.pat_metadata_key(pat_id))
                     else {
                         unreachable!("guarded by matches! above");
                     };
@@ -5372,7 +5465,7 @@ impl LoweringContext<'_> {
                 _ => {
                     let annotation_ty = self
                         .pat_types
-                        .get(&(self.current_scope, pat_id))
+                        .get(&self.pat_metadata_key(pat_id))
                         .map(|tir_ty| convert_tir2_ty(tir_ty, &self.resolved_aliases))
                         .unwrap_or_else(|| self.resolve_type_annotation(ty_expr));
                     self.emit_is_type_branch(scrutinee, annotation_ty, success, failure);
@@ -5400,7 +5493,7 @@ impl LoweringContext<'_> {
                 // Class destructure is gated parser-side; this branch is
                 // unreachable for user code. Keep the OLD behavior for
                 // completeness in case a synthesized class pattern appears.
-                if let Some(tir_ty) = self.pat_types.get(&(self.current_scope, pat_id)).cloned() {
+                if let Some(tir_ty) = self.pat_types.get(&self.pat_metadata_key(pat_id)).cloned() {
                     let resolved = self.resolved_aliases.convert(&tir_ty);
                     self.emit_is_type_branch(scrutinee, resolved, success, failure);
                 } else {
@@ -5467,7 +5560,7 @@ impl LoweringContext<'_> {
                     self.resolve_type_annotation(narrow)
                 } else {
                     self.pat_types
-                        .get(&(self.current_scope, pat_id))
+                        .get(&self.pat_metadata_key(pat_id))
                         .map(|ty| convert_tir2_ty(ty, &self.resolved_aliases))
                         .unwrap_or_else(|| self.builder.local_ty(scrutinee))
                 };
@@ -5531,19 +5624,19 @@ impl LoweringContext<'_> {
                 .rev()
                 .find(|&&p| matches!(self.body.patterns[p], AstPattern::Type(_)))
                 .copied()?;
-            let tir_ty = self.pat_types.get(&(self.current_scope, narrow_id))?;
+            let tir_ty = self.pat_types.get(&self.pat_metadata_key(narrow_id))?;
             let resolved = self.resolved_aliases.convert(tir_ty);
             return self.ty_to_type_tags(&resolved);
         }
         match pat {
             AstPattern::Wildcard => None,
             AstPattern::Bind { .. } => {
-                let tir_ty = self.pat_types.get(&(self.current_scope, pat_id))?;
+                let tir_ty = self.pat_types.get(&self.pat_metadata_key(pat_id))?;
                 let resolved = self.resolved_aliases.convert(tir_ty);
                 self.ty_to_type_tags(&resolved)
             }
             AstPattern::Type(_) => {
-                let tir_ty = self.pat_types.get(&(self.current_scope, pat_id))?;
+                let tir_ty = self.pat_types.get(&self.pat_metadata_key(pat_id))?;
                 let resolved = self.resolved_aliases.convert(tir_ty);
                 self.ty_to_type_tags(&resolved)
             }

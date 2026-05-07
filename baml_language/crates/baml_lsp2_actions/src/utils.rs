@@ -286,7 +286,10 @@ pub fn display_type_expr(te: &TypeExpr) -> String {
                 .map(|p| {
                     p.name
                         .as_ref()
-                        .map(|n| format!("{}: {}", n, display_type_expr(&p.ty)))
+                        .map(|n| {
+                            let optional = if p.optional { "?" } else { "" };
+                            format!("{}{}: {}", n, optional, display_type_expr(&p.ty))
+                        })
                         .unwrap_or_else(|| display_type_expr(&p.ty))
                 })
                 .collect();

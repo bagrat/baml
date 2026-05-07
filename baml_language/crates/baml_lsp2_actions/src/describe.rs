@@ -372,6 +372,7 @@ fn describe_locals(db: &dyn Db, files: &[SourceFile], name: &str) -> Vec<SymbolD
                 }
 
                 let type_str = crate::utils::display_type_expr(&param.ty);
+                let optional = if param.default.is_some() { "?" } else { "" };
 
                 // Find the parameter's source span from the signature source map.
                 let param_span =
@@ -414,7 +415,7 @@ fn describe_locals(db: &dyn Db, files: &[SourceFile], name: &str) -> Vec<SymbolD
                     file,
                     name_span: param_span,
                     item_range: func.span,
-                    shape: format!("{name}: {type_str}"),
+                    shape: format!("{name}{optional}: {type_str}"),
                     full_body: func_body,
                     docstring: None,
                     resolved_type: Some(type_str),

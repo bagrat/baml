@@ -127,8 +127,17 @@ impl ThrowsAnalysisContext for BuilderThrowsAnalysis<'_, '_> {
         args: &[ExprId],
         unwrap_optional_callee: bool,
     ) -> Option<Ty> {
-        self.builder
-            .instantiated_callee_throws(callee_expr_id, args, unwrap_optional_callee)
+        let call_plan = self
+            .builder
+            .call_plans
+            .values()
+            .find(|plan| plan.matches_provided_args(args));
+        self.builder.instantiated_callee_throws(
+            callee_expr_id,
+            args,
+            unwrap_optional_callee,
+            call_plan,
+        )
     }
 
     fn named_callee_summary(
@@ -310,6 +319,9 @@ pub struct TypeInferenceBuilder<'db> {
     pub call_plans: FxHashMap<ExprId, crate::inference::CallPlan>,
     /// Function adapters required by checked optional-parameter coercions.
     pub function_coercions: FxHashMap<ExprId, crate::inference::FunctionCoercion>,
+    /// Metadata produced while checking parameter defaults. Kept separate from
+    /// the function body because defaults use their own expression arena.
+    default_parameter_inference: crate::inference::DefaultParameterInference<'db>,
     /// Accumulates `FileScopeId → Ty::Function` for every lambda expression
     /// encountered during inline body inference (including nested lambdas).
     /// NOT saved/restored by `infer_lambda_body`, so types from arbitrarily
@@ -500,6 +512,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             param_types: Vec::new(),
             call_plans: FxHashMap::default(),
             function_coercions: FxHashMap::default(),
+            default_parameter_inference: crate::inference::DefaultParameterInference::empty(),
             nested_lambda_types: FxHashMap::default(),
             lambda_effective_throws: FxHashMap::default(),
         }
@@ -533,6 +546,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         FxHashMap<ExprId, crate::inference::CallPlan>,
         FxHashMap<ExprId, crate::inference::FunctionCoercion>,
         FxHashMap<FileScopeId, Ty>,
+        crate::inference::DefaultParameterInference<'db>,
     ) {
         let diagnostics = self.context.finish();
         (
@@ -548,6 +562,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             self.call_plans,
             self.function_coercions,
             self.nested_lambda_types,
+            self.default_parameter_inference,
         )
     }
 
@@ -790,9 +805,13 @@ impl<'db> TypeInferenceBuilder<'db> {
             };
             let arg_exprs: Vec<_> = args.iter().map(|arg| arg.expr).collect();
 
-            let Some(call_throws) =
-                self.instantiated_callee_throws(callee_expr_id, &arg_exprs, unwrap_optional_callee)
-            else {
+            let call_plan = self.call_plans.get(&expr_id);
+            let Some(call_throws) = self.instantiated_callee_throws(
+                callee_expr_id,
+                &arg_exprs,
+                unwrap_optional_callee,
+                call_plan,
+            ) else {
                 continue;
             };
             let call_facts = crate::throw_inference::flatten_ty_to_facts(&call_throws);
@@ -829,7 +848,11 @@ impl<'db> TypeInferenceBuilder<'db> {
                     let Some(callback_name) = param.name.clone() else {
                         continue;
                     };
-                    let callback_value_expr = arg_exprs.get(index).copied();
+                    let callback_value_expr = if let Some(call_plan) = call_plan {
+                        call_plan.provided_arg_for_param(index)
+                    } else {
+                        arg_exprs.get(index).copied()
+                    };
                     higher_order_matches.push(CallbackThrowProvenance {
                         callback_name,
                         forwarding_call_expr: expr_id,
@@ -1216,6 +1239,22 @@ impl<'db> TypeInferenceBuilder<'db> {
     ) {
         let mut seen_default = false;
         let saved_expressions = std::mem::take(&mut self.expressions);
+        let saved_pattern_types = std::mem::take(&mut self.pattern_types);
+        let saved_resolutions = std::mem::take(&mut self.resolutions);
+        let saved_catch_residual_throws = std::mem::take(&mut self.catch_residual_throws);
+        let saved_exhaustive_matches = std::mem::take(&mut self.exhaustive_matches);
+        let saved_path_root_types = std::mem::take(&mut self.path_root_types);
+        let saved_path_member_resolutions = std::mem::take(&mut self.path_member_resolutions);
+        let saved_call_plans = std::mem::take(&mut self.call_plans);
+        let saved_function_coercions = std::mem::take(&mut self.function_coercions);
+        let saved_lambda_effective_throws = std::mem::take(&mut self.lambda_effective_throws);
+        let saved_body_source_map =
+            std::mem::replace(&mut self.body_source_map, Some(defaults.source_map.clone()));
+        let saved_locals = self.locals.clone();
+        let saved_declared_types = self.declared_types.clone();
+        let saved_let_binding_patterns = self.let_binding_patterns.clone();
+        let saved_scoped_local_declarations_len = self.scoped_local_declarations.len();
+        let saved_scoped_local_assignments_len = self.scoped_local_assignments.len();
 
         for (index, param) in params.iter().enumerate() {
             let Some(default_ref) = param.default.as_ref() else {
@@ -1271,7 +1310,36 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
         }
 
+        self.default_parameter_inference = crate::inference::DefaultParameterInference {
+            expressions: std::mem::take(&mut self.expressions),
+            pattern_types: std::mem::take(&mut self.pattern_types),
+            resolutions: std::mem::take(&mut self.resolutions),
+            catch_residual_throws: std::mem::take(&mut self.catch_residual_throws),
+            exhaustive_matches: std::mem::take(&mut self.exhaustive_matches),
+            path_root_types: std::mem::take(&mut self.path_root_types),
+            path_member_resolutions: std::mem::take(&mut self.path_member_resolutions),
+            call_plans: std::mem::take(&mut self.call_plans),
+            function_coercions: std::mem::take(&mut self.function_coercions),
+        };
+
         self.expressions = saved_expressions;
+        self.pattern_types = saved_pattern_types;
+        self.resolutions = saved_resolutions;
+        self.catch_residual_throws = saved_catch_residual_throws;
+        self.exhaustive_matches = saved_exhaustive_matches;
+        self.path_root_types = saved_path_root_types;
+        self.path_member_resolutions = saved_path_member_resolutions;
+        self.call_plans = saved_call_plans;
+        self.function_coercions = saved_function_coercions;
+        self.lambda_effective_throws = saved_lambda_effective_throws;
+        self.body_source_map = saved_body_source_map;
+        self.locals = saved_locals;
+        self.declared_types = saved_declared_types;
+        self.let_binding_patterns = saved_let_binding_patterns;
+        self.scoped_local_declarations
+            .truncate(saved_scoped_local_declarations_len);
+        self.scoped_local_assignments
+            .truncate(saved_scoped_local_assignments_len);
     }
 
     fn expr_references_name(&self, expr_id: ExprId, body: &ExprBody, name: &Name) -> bool {
@@ -1286,7 +1354,17 @@ impl<'db> TypeInferenceBuilder<'db> {
                     || self.expr_references_name(*then_branch, body, name)
                     || else_branch.is_some_and(|expr| self.expr_references_name(expr, body, name))
             }
-            Expr::Match { scrutinee, .. } => self.expr_references_name(*scrutinee, body, name),
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr_references_name(*scrutinee, body, name)
+                    || arms.iter().any(|arm_id| {
+                        let arm = &body.match_arms[*arm_id];
+                        arm.guard
+                            .is_some_and(|guard| self.expr_references_name(guard, body, name))
+                            || self.expr_references_name(arm.body, body, name)
+                    })
+            }
             Expr::Catch { base, clauses } => {
                 self.expr_references_name(*base, body, name)
                     || clauses
@@ -3921,6 +3999,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         callee_expr_id: ExprId,
         args: &[ExprId],
         unwrap_optional_callee: bool,
+        call_plan: Option<&crate::inference::CallPlan>,
     ) -> Option<Ty> {
         let callee_ty = self.expressions.get(&callee_expr_id)?;
         let typed_callee = if unwrap_optional_callee {
@@ -3939,15 +4018,31 @@ impl<'db> TypeInferenceBuilder<'db> {
         };
 
         let mut bindings = FxHashMap::default();
-        for (param, arg_expr_id) in effective_params.iter().zip(args.iter()) {
-            let arg_ty = self
-                .expressions
-                .get(arg_expr_id)
-                .cloned()
-                .unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
-            crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
+        if let Some(call_plan) = call_plan {
+            for (param_index, arg_expr_id) in call_plan.provided_param_args() {
+                let Some(param) = effective_params.get(param_index) else {
+                    continue;
+                };
+                let arg_ty = self
+                    .expressions
+                    .get(&arg_expr_id)
+                    .cloned()
+                    .unwrap_or(Ty::Unknown {
+                        attr: TyAttr::default(),
+                    });
+                crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
+            }
+        } else {
+            for (param, arg_expr_id) in effective_params.iter().zip(args.iter()) {
+                let arg_ty = self
+                    .expressions
+                    .get(arg_expr_id)
+                    .cloned()
+                    .unwrap_or(Ty::Unknown {
+                        attr: TyAttr::default(),
+                    });
+                crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
+            }
         }
 
         Some(crate::generics::substitute_ty(&throws, &bindings))

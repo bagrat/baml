@@ -71,15 +71,25 @@ pub(crate) fn translate_ty(ty: &Ty, ctx: &TranslateCtx) -> String {
                 .join(", ")
         ),
         Ty::BuiltinUnknown => "typing.Any".to_string(),
-        Ty::Callable { params, ret } => format!(
-            "typing.Callable[[{}], {}]",
-            params
+        Ty::Callable { params, ret } => {
+            let ret = translate_ty(ret, ctx);
+            if params
                 .iter()
-                .map(|param| translate_ty(&param.ty, ctx))
-                .collect::<Vec<_>>()
-                .join(", "),
-            translate_ty(ret, ctx)
-        ),
+                .any(|param| param.mode == baml_codegen_types::CodegenFunctionParamMode::Optional)
+            {
+                format!("typing.Callable[..., {ret}]")
+            } else {
+                format!(
+                    "typing.Callable[[{}], {}]",
+                    params
+                        .iter()
+                        .map(|param| translate_ty(&param.ty, ctx))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    ret
+                )
+            }
+        }
         Ty::Unit => "None".to_string(),
         Ty::BamlOptions => "baml.Options".to_string(),
         // `$rust_type` fields in stdlib stubs (Response._body, SseStream._handle, …).
@@ -181,6 +191,14 @@ mod tests {
             name: None,
             ty,
             mode: baml_codegen_types::CodegenFunctionParamMode::Required,
+        }
+    }
+
+    fn optional_callable_param(name: &str, ty: Ty) -> baml_codegen_types::CallableParam {
+        baml_codegen_types::CallableParam {
+            name: Some(BaseName::new(name)),
+            ty,
+            mode: baml_codegen_types::CodegenFunctionParamMode::Optional,
         }
     }
 
@@ -540,6 +558,18 @@ mod tests {
                 },
                 ctx: ctx(&["lorem"]),
                 expected: "typing.Callable[[typing.List[int]], typing.Optional[str]]",
+            },
+            Case {
+                label: "callable optional params",
+                ty: Ty::Callable {
+                    params: vec![
+                        callable_param(Ty::String),
+                        optional_callable_param("limit", Ty::Int),
+                    ],
+                    ret: Box::new(Ty::Bool),
+                },
+                ctx: ctx(&["lorem"]),
+                expected: "typing.Callable[..., bool]",
             },
             Case {
                 label: "union stream and non stream classes",

@@ -798,14 +798,20 @@ impl<'db> PackageResolutionContext<'db> {
 
             let mut params = Vec::new();
             for param in &sig.params {
-                let param_ty = lower_type_expr_in_ns(
-                    db,
-                    &param.ty,
-                    &self.own_items,
-                    &ns,
-                    &all_generic_params,
-                    &mut diags,
-                );
+                let param_ty = if param.name.as_str() == "self"
+                    && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                {
+                    build_self_type_for_class(class_data, &ns)
+                } else {
+                    lower_type_expr_in_ns(
+                        db,
+                        &param.ty,
+                        &self.own_items,
+                        &ns,
+                        &all_generic_params,
+                        &mut diags,
+                    )
+                };
                 params.push((param.name.clone(), param_ty));
             }
             let return_type = sig.return_type.as_ref().map_or(

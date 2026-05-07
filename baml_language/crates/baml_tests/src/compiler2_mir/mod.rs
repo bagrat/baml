@@ -148,6 +148,35 @@ fn optional_named_gap_and_explicit_null() {
 }
 
 #[test]
+fn optional_named_reordered_args_evaluate_in_source_order() {
+    let mut db = make_db();
+    let file = db.add_file(
+        "test.baml",
+        r#"
+        function text(value: string) -> string {
+          value
+        }
+
+        function number(value: int) -> int {
+          value
+        }
+
+        function score(query: string, max_results: int = 10, filter: string = "none") -> int {
+          max_results
+        }
+
+        function main() -> int {
+          score(filter = text("first"), query = text("second"), max_results = number(3))
+        }
+        "#,
+    );
+    mir_snapshot!(
+        "optional_named_reordered_args_evaluate_in_source_order",
+        render_mir(&db, file)
+    );
+}
+
+#[test]
 fn optional_dropping_adapter() {
     let mut db = make_db();
     let file = db.add_file(

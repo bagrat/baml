@@ -370,6 +370,32 @@ function Search(query: string, max_results: int = 10) -> int {
     }
 
     #[test]
+    fn ast_default_indices_survive_recovered_parameter() {
+        let source = r#"
+function Broken(: int = 1, value: int = 2) -> int {
+  value
+}
+"#;
+        let root = {
+            let tokens = lex_lossless(source, FileId::new(0));
+            let (green, _errors) = parse_file(&tokens);
+            SyntaxNode::new_root(green)
+        };
+        let (items, _diags) = lower_file(&root);
+        let function = first_function(items);
+
+        assert_eq!(function.params.len(), 1);
+        assert_eq!(function.params[0].name.as_str(), "value");
+        let default_id = function.params[0]
+            .default
+            .expect("expected valid param default to survive recovery");
+        assert!(matches!(
+            function.defaults.expr(default_id),
+            Expr::Literal(_)
+        ));
+    }
+
+    #[test]
     fn ast_lowers_method_block_attributes() {
         let source = r#"
 class Response {

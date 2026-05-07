@@ -1681,8 +1681,16 @@ impl FromCST for CallArg {
 impl CallArg {
     pub(crate) fn single_line_width(&self, input: &Printer<'_>) -> Option<usize> {
         let mut len = 0;
-        if let Some((name, _equals)) = &self.label {
-            len += usize::from(name.span().len()) + " = ".len();
+        if let Some((name, equals)) = &self.label {
+            let (_, name_trailing) = input.trivia.get_for_range_split(name.span());
+            let (equals_leading, equals_trailing) = input.trivia.get_for_range_split(equals.span());
+            let expr_leading = input.trivia.get_leading_for_element(&self.expr);
+            len += usize::from(name.span().len())
+                + name_trailing.try_squished_len(input.input)?
+                + equals_leading.try_squished_len(input.input)?
+                + " = ".len()
+                + equals_trailing.try_squished_len(input.input)?
+                + expr_leading.try_squished_len(input.input)?;
         }
         len += self.expr.single_line_width(input)?;
         Some(len)
@@ -1693,9 +1701,15 @@ impl Printable for CallArg {
     fn print(&self, shape: Shape, printer: &mut Printer) -> PrintInfo {
         if let Some((name, equals)) = &self.label {
             printer.print_raw_token(name);
-            let (_, equals_trailing) = printer.trivia.get_for_range_split(equals.span());
+            let (_, name_trailing) = printer.trivia.get_for_range_split(name.span());
+            let (equals_leading, equals_trailing) =
+                printer.trivia.get_for_range_split(equals.span());
+            let expr_leading = printer.trivia.get_leading_for_element(&self.expr);
+            printer.print_trivia_squished(name_trailing);
+            printer.print_trivia_squished(equals_leading);
             printer.print_str(" = ");
             printer.print_trivia_squished(equals_trailing);
+            printer.print_trivia_squished(expr_leading);
         }
         printer.print(&self.expr, shape)
     }

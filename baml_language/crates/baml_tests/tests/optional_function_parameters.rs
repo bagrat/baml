@@ -76,6 +76,23 @@ async fn optional_dropping_adapter_uses_defaults_for_hidden_params() {
 }
 
 #[tokio::test]
+async fn default_named_call_args_do_not_reuse_body_call_metadata() {
+    let output = baml_test!(
+        r#"
+        function pair(a: int, b: int) -> int {
+          (a * 10) + b
+        }
+
+        function main(value: int = pair(b = 2, a = 1)) -> int {
+          pair(a = value, b = 0)
+        }
+        "#
+    );
+
+    assert_eq!(output.result, Ok(BexExternalValue::Int(120)));
+}
+
+#[tokio::test]
 async fn host_call_omitted_default_and_explicit_null_are_distinct() {
     let source = r#"
         function classify(value: int? = 7) -> int {
