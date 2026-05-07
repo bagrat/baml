@@ -780,9 +780,6 @@ mod tests {
 
     #[test]
     fn test_function_defaults_populate_codegen_metadata() {
-        let function = LocalItemId::<FunctionMarker>::new(1, 0);
-        let mut defaults = ast::FunctionDefaults::empty();
-
         fn alloc_default(
             defaults: &mut ast::FunctionDefaults,
             function: LocalItemId<FunctionMarker>,
@@ -791,6 +788,9 @@ mod tests {
             let expr = ast::DefaultExprId(defaults.exprs.exprs.alloc(expr));
             baml_compiler2_hir::item_tree::DefaultExprRef { function, expr }
         }
+
+        let function = LocalItemId::<FunctionMarker>::new(1, 0);
+        let mut defaults = ast::FunctionDefaults::empty();
 
         let literal_int = alloc_default(
             &mut defaults,

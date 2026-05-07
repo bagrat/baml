@@ -262,6 +262,9 @@ fn init_test_chainer_synthesized_when_tests_present() {
         "expected $init_test chainer to have arity 1, got: {}",
         chainer.arity
     );
+    assert_eq!(chainer.param_names, vec!["registry"]);
+    assert_eq!(chainer.param_types.len(), 1);
+    assert_eq!(chainer.param_has_default, vec![false]);
 }
 
 /// Verify that when a file has NO test blocks, no `$init_test` chainer is synthesized.

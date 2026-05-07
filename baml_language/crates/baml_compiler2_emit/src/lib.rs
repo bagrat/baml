@@ -741,7 +741,7 @@ pub fn generate_project_bytecode_with_opt(
                     attr: baml_type::TyAttr::default(),
                 },
                 param_names: vec!["registry".to_string()],
-                param_types: Vec::new(), // type not needed for chainer dispatch
+                param_types: vec![baml_type::Ty::unknown()], // type not needed for chainer dispatch
                 param_has_default: vec![false],
                 throws_type: None,
                 origin: FunctionOrigin::Internal,
