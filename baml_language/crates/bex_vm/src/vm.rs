@@ -122,6 +122,28 @@ impl Frame {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use bex_vm_types::{Value, types::type_tags};
+
+    use super::value_type_tag;
+
+    #[test]
+    fn omitted_arg_uses_unknown_type_tag() {
+        let value = Value::OmittedArg;
+
+        assert_eq!(value_type_tag(&value), type_tags::UNKNOWN);
+        assert!(matches!(
+            Value::Int(type_tags::UNKNOWN),
+            Value::Int(tag) if value_type_tag(&value) == tag
+        ));
+        assert!(!matches!(
+            Value::Int(type_tags::INT),
+            Value::Int(tag) if value_type_tag(&value) == tag
+        ));
+    }
+}
+
 impl RootHaver for Frame {
     fn collect_roots(&self, roots: &mut Vec<HeapPtr>) {
         match self {

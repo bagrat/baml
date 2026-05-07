@@ -676,6 +676,13 @@ impl CallArg {
     pub fn positional(expr: ExprId) -> Self {
         Self { label: None, expr }
     }
+
+    pub fn named(label: impl Into<Name>, expr: ExprId) -> Self {
+        Self {
+            label: Some(label.into()),
+            expr,
+        }
+    }
 }
 
 /// Statements — modeled after `Stmt` in `body.rs`.
@@ -1066,6 +1073,10 @@ impl FunctionDefaults {
             exprs: ExprBody::default(),
             source_map: AstSourceMap::new(),
         }
+    }
+
+    pub fn expr(&self, id: DefaultExprId) -> &Expr {
+        &self.exprs.exprs[id.0]
     }
 }
 

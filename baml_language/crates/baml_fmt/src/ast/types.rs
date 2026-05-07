@@ -1254,3 +1254,76 @@ impl From<ConstrainedType<UnionTypeMember>> for ConstrainedType<Type> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use baml_db::{
+        baml_compiler_parser::parse_green,
+        baml_compiler_syntax::{SyntaxElement, SyntaxKind, SyntaxNode},
+    };
+    use baml_project::ProjectDatabase;
+
+    use super::*;
+
+    fn function_type_param(source: &str, index: usize) -> FunctionTypeParam {
+        let mut db = ProjectDatabase::new();
+        let file = db.add_file("test.baml", source);
+        let parsed = parse_green(&db, file);
+        let syntax_tree = SyntaxNode::new_root(parsed);
+        let node = syntax_tree
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::FUNCTION_TYPE_PARAM)
+            .nth(index)
+            .expect("expected FUNCTION_TYPE_PARAM");
+
+        FunctionTypeParam::from_cst(SyntaxElement::Node(node))
+            .expect("expected FunctionTypeParam to parse")
+    }
+
+    #[test]
+    fn function_type_param_optional_name_round_trips() {
+        let source = "type Searcher = (name?: string) -> int\n";
+        let param = function_type_param(source, 0);
+        let Some((name, question, colon)) = &param.name else {
+            panic!("expected named function type param");
+        };
+
+        assert!(question.is_some(), "expected optional marker before colon");
+        assert!(colon.is_some(), "expected colon after optional marker");
+        assert_eq!(param.leftmost_token(), name.span());
+
+        let formatted = crate::format(source, &crate::FormatOptions::default())
+            .expect("formatter should print optional function type params");
+        assert!(formatted.contains("(name?: string) -> int"));
+        assert_eq!(
+            crate::format(&formatted, &crate::FormatOptions::default())
+                .expect("formatter should be idempotent"),
+            formatted
+        );
+    }
+
+    #[test]
+    fn function_type_param_optional_name_with_optional_type_round_trips() {
+        let source = "type Searcher = (name?: (string)?) -> int\n";
+        let param = function_type_param(source, 0);
+
+        assert!(
+            param
+                .name
+                .as_ref()
+                .and_then(|(_, q, _)| q.as_ref())
+                .is_some()
+        );
+        assert!(matches!(param.ty, Type::Optional(_)));
+
+        let formatted = crate::format(source, &crate::FormatOptions::default())
+            .expect("formatter should disambiguate optional parameter and optional type");
+        assert!(formatted.contains("name?:"));
+        assert!(formatted.contains("string"));
+        assert_eq!(
+            crate::format(&formatted, &crate::FormatOptions::default())
+                .expect("formatter should be idempotent"),
+            formatted
+        );
+    }
+}

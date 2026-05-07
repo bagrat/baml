@@ -41,7 +41,7 @@ fn lower_codegen_default(
     defaults: &ast::FunctionDefaults,
 ) -> Option<cg::FunctionArgumentDefault> {
     let default_ref = default_ref?;
-    let expr = &defaults.exprs.exprs[default_ref.expr.0];
+    let expr = defaults.expr(default_ref.expr);
     match expr {
         ast::Expr::Null => Some(cg::FunctionArgumentDefault::Null),
         ast::Expr::Literal(lit) => Some(cg::FunctionArgumentDefault::Literal(

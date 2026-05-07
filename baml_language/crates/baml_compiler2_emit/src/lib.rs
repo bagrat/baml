@@ -1403,9 +1403,83 @@ fn compile_init_function<'db>(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::{HashMap, HashSet},
+        path::PathBuf,
+        sync::atomic::{AtomicU32, Ordering},
+    };
+
+    use baml_base::{FileId, SourceFile};
+    use baml_compiler2_ast as ast;
     use baml_compiler2_hir::item_tree::{Attribute, AttributeArg};
+    use baml_workspace::Project;
 
     use super::*;
+
+    #[salsa::db]
+    struct TestDb {
+        storage: salsa::Storage<TestDb>,
+        next_file_id: AtomicU32,
+        project: Option<Project>,
+    }
+
+    impl Default for TestDb {
+        fn default() -> Self {
+            Self {
+                storage: salsa::Storage::default(),
+                next_file_id: AtomicU32::new(0),
+                project: None,
+            }
+        }
+    }
+
+    impl Clone for TestDb {
+        fn clone(&self) -> Self {
+            Self {
+                storage: self.storage.clone(),
+                next_file_id: AtomicU32::new(self.next_file_id.load(Ordering::SeqCst)),
+                project: self.project,
+            }
+        }
+    }
+
+    impl TestDb {
+        fn add_file(&mut self, path: impl Into<PathBuf>, content: &str) -> SourceFile {
+            let file_id = FileId::new(self.next_file_id.fetch_add(1, Ordering::SeqCst));
+            SourceFile::new(self, content.to_string(), path.into(), file_id)
+        }
+
+        fn init_with_file(&mut self) -> SourceFile {
+            let file = self.add_file("test.baml", "function f() -> int { 1 }");
+            self.project = Some(Project::new(self, PathBuf::from("."), vec![file]));
+            file
+        }
+    }
+
+    #[salsa::db]
+    impl salsa::Database for TestDb {}
+
+    #[salsa::db]
+    impl baml_workspace::Db for TestDb {
+        fn project(&self) -> Project {
+            self.project.expect("TestDb not initialized")
+        }
+    }
+
+    #[salsa::db]
+    impl baml_compiler2_hir::Db for TestDb {}
+
+    #[salsa::db]
+    impl baml_compiler2_ppir::Db for TestDb {}
+
+    #[salsa::db]
+    impl baml_compiler2_tir::Db for TestDb {}
+
+    #[salsa::db]
+    impl baml_compiler2_mir::Db for TestDb {}
+
+    #[salsa::db]
+    impl Db for TestDb {}
 
     // ── parse_string_attr_value ─────────────────────────────────────────
 
@@ -1494,6 +1568,53 @@ mod tests {
         // Degenerate: #"# (would panic without length guard)
         let degenerate = "#\"#";
         assert_eq!(parse_string_attr_value(degenerate), None);
+    }
+
+    #[test]
+    fn function_metadata_reports_defaulted_params() {
+        let mut db = TestDb::default();
+        let file = db.init_with_file();
+
+        let mut defaults = ast::FunctionDefaults::empty();
+        let default_expr = ast::DefaultExprId(defaults.exprs.exprs.alloc(ast::Expr::Null));
+        let function_id = baml_compiler2_hir::ids::LocalItemId::<
+            baml_compiler2_hir::ids::FunctionMarker,
+        >::new(1, 0);
+        let default_ref = baml_compiler2_hir::item_tree::DefaultExprRef {
+            function: function_id,
+            expr: default_expr,
+        };
+        let param = |name: &str, default| baml_compiler2_hir::item_tree::FunctionParam {
+            name: baml_base::Name::new(name),
+            type_expr: None,
+            default,
+            span: Default::default(),
+        };
+        let func_data = baml_compiler2_hir::item_tree::Function {
+            name: baml_base::Name::new("f"),
+            generic_params: Vec::new(),
+            params: vec![
+                param("required", None),
+                param("with_default", Some(default_ref)),
+                param("also_required", None),
+            ],
+            defaults,
+            return_type: None,
+            throws: None,
+            body: None,
+            declarative_meta: None,
+            origin: ast::FunctionOrigin::UserDefined,
+            span: Default::default(),
+        };
+        let cache = ResolvedAliases {
+            aliases: HashMap::new(),
+            recursive: HashSet::new(),
+        };
+
+        let (_, _, param_has_default, _) =
+            compute_function_metadata_from_item_tree(&db, file, &func_data, &cache);
+
+        assert_eq!(param_has_default, vec![false, true, false]);
     }
 
     // ── extract_schema_attrs ────────────────────────────────────────────

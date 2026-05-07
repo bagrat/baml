@@ -340,7 +340,7 @@ function Search(query: string, max_results: int = 10) -> int {
             .default
             .expect("expected default expression id");
         assert!(matches!(
-            function.defaults.exprs.exprs[default_id.0],
+            function.defaults.expr(default_id),
             Expr::Literal(_)
         ));
 

@@ -128,7 +128,7 @@ function f() -> string {
     let tir = render_tir(&db, file);
     insta::assert_snapshot!("optional_params_accept_omission_and_named_override", tir);
     assert!(
-        tir.contains("function user.search(query: string, max?: int) -> string"),
+        tir.contains("function user.search(query: string, max: int = 10) -> string"),
         "{tir}"
     );
     assert!(tir.contains("let a = search(\"cats\") : string"), "{tir}");

@@ -6,9 +6,17 @@
 
 use baml_compiler2_emit::{CompileOptions, generate_project_bytecode};
 use baml_project::ProjectDatabase;
-use insta::{assert_snapshot, with_settings};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots/compiler2_emit");
+const OPTIONAL_DEFAULTS_SOURCE: &str = r#"
+function add(base: int, amount: int = base + 2) -> int {
+  base + amount
+}
+
+function main() -> int {
+  add(5)
+}
+"#;
 
 fn make_db() -> ProjectDatabase {
     let mut db = ProjectDatabase::new();
@@ -28,9 +36,7 @@ fn compile(db: &ProjectDatabase) -> bex_vm_types::Program {
 
 macro_rules! emit_snapshot {
     ($name:expr, $output:expr) => {
-        with_settings!({ snapshot_path => SNAPSHOT_PATH, omit_expression => true }, {
-            assert_snapshot!($name, $output);
-        });
+        assert_compiler2_snapshot!(SNAPSHOT_PATH, $name, $output);
     };
 }
 
@@ -114,18 +120,7 @@ fn class_field_lookup() {
 #[test]
 fn optional_param_metadata_and_omitted_sentinel_emit() {
     let mut db = make_db();
-    db.add_file(
-        "test.baml",
-        r#"
-        function add(base: int, amount: int = base + 2) -> int {
-          base + amount
-        }
-
-        function main() -> int {
-          add(5)
-        }
-        "#,
-    );
+    db.add_file("test.baml", OPTIONAL_DEFAULTS_SOURCE);
     let program = compile(&db);
 
     let add_idx = program.function_indices["user.add"];
@@ -157,18 +152,7 @@ fn optional_param_metadata_and_omitted_sentinel_emit() {
 #[test]
 fn optional_defaults_emit_snapshot() {
     let mut db = make_db();
-    db.add_file(
-        "test.baml",
-        r#"
-        function add(base: int, amount: int = base + 2) -> int {
-          base + amount
-        }
-
-        function main() -> int {
-          add(5)
-        }
-        "#,
-    );
+    db.add_file("test.baml", OPTIONAL_DEFAULTS_SOURCE);
     let program = compile(&db);
     emit_snapshot!(
         "optional_defaults_emit_snapshot",

@@ -25,8 +25,10 @@ pub(crate) mod support {
     use std::fmt::Write;
 
     use baml_compiler2_ast::{
-        CatchClauseKind, Expr, ExprBody, ExprId, Literal, PatId, Stmt, StmtId,
+        CatchClauseKind, DefaultExprId, Expr, ExprBody, ExprId, FunctionDefaults, Literal, PatId,
+        Stmt, StmtId,
     };
+    use baml_compiler2_hir::item_tree::DefaultExprRef;
     use baml_compiler2_hir::{
         body::FunctionBody, contributions::Definition, loc::FunctionLoc, scope::ScopeKind,
     };
@@ -40,6 +42,18 @@ pub(crate) mod support {
     use baml_project::ProjectDatabase;
 
     // ── Rendering helpers ────────────────────────────────────────────────────
+
+    fn default_expr_suffix(default: Option<DefaultExprId>, defaults: &FunctionDefaults) -> String {
+        default
+            .map(|default| format!(" = {}", defaults.exprs.display_expr(default.0)))
+            .unwrap_or_default()
+    }
+
+    fn default_ref_suffix(default: Option<&DefaultExprRef>, defaults: &FunctionDefaults) -> String {
+        default
+            .map(|default| format!(" = {}", defaults.exprs.display_expr(default.expr.0)))
+            .unwrap_or_default()
+    }
 
     fn pat_desc(pat_id: PatId, body: &ExprBody) -> String {
         use baml_compiler2_ast::Pattern;
@@ -231,11 +245,11 @@ pub(crate) mod support {
             .params
             .iter()
             .map(|p| {
-                let optional_marker = if p.default.is_some() { "?" } else { "" };
+                let default_suffix = default_expr_suffix(p.default, &func_def.defaults);
                 if let Some(ref te) = p.type_expr {
-                    format!("{}{optional_marker}: {}", p.name, te.expr)
+                    format!("{}: {}{}", p.name, te.expr, default_suffix)
                 } else {
-                    format!("{}{optional_marker}", p.name)
+                    format!("{}{}", p.name, default_suffix)
                 }
             })
             .collect();
@@ -286,11 +300,11 @@ pub(crate) mod support {
             .params
             .iter()
             .map(|p| {
-                let optional_marker = if p.default.is_some() { "?" } else { "" };
+                let default_suffix = default_expr_suffix(p.default, &func_def.defaults);
                 if let Some(ref te) = p.type_expr {
-                    format!("{}{optional_marker}: {}", p.name, qualify(&te.expr))
+                    format!("{}: {}{}", p.name, qualify(&te.expr), default_suffix)
                 } else {
-                    format!("{}{optional_marker}", p.name)
+                    format!("{}{}", p.name, default_suffix)
                 }
             })
             .collect();
@@ -1027,9 +1041,9 @@ pub(crate) mod support {
                                         db, &param.ty, pkg_items, ns, gp, &mut diags,
                                     )
                                 };
-                                let optional_marker =
-                                    if param.default.is_some() { "?" } else { "" };
-                                format!("{}{optional_marker}: {}", param.name, ty)
+                                let default_suffix =
+                                    default_ref_suffix(param.default.as_ref(), &func_data.defaults);
+                                format!("{}: {}{}", param.name, ty, default_suffix)
                             })
                             .collect();
                         let ret = sig
@@ -1671,13 +1685,13 @@ pub(crate) mod support {
                 .params
                 .iter()
                 .map(|p| {
-                    let optional_marker = if p.default.is_some() { "?" } else { "" };
+                    let default_suffix = default_ref_suffix(p.default.as_ref(), &func.defaults);
                     let ty = p
                         .type_expr
                         .as_ref()
                         .map(|te| type_expr_to_string_hir(&te.expr, &prefix, &local_type_names))
                         .unwrap_or_else(|| "?".into());
-                    format!("{}{optional_marker}: {}", p.name, ty)
+                    format!("{}: {}{}", p.name, ty, default_suffix)
                 })
                 .collect();
             let ret = func

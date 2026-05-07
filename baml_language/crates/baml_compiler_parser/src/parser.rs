@@ -7500,6 +7500,89 @@ function Search(query: string, max_results: int = 10, filter: string = "none") -
     }
 
     #[test]
+    fn self_parameter_default_recovery_parse() {
+        let source = r#"
+class Response {
+  function text(self = default_self()) -> string {
+    "ok"
+  }
+}
+"#;
+        let (root, errors) = parse_source(source);
+        assert_no_errors(&errors);
+
+        let self_param = root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::PARAMETER && n.text().to_string().contains("self"))
+            .expect("expected self PARAMETER node");
+        assert!(
+            self_param.children_with_tokens().any(
+                |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::EQUALS)
+            ),
+            "expected self parameter recovery to preserve default equals token"
+        );
+    }
+
+    #[test]
+    fn lambda_parameter_defaults_parse_for_recovery() {
+        let source = r#"
+function Demo() -> int {
+  let f = (x: int = 1) -> int {
+    x
+  }
+  f()
+}
+"#;
+        let (root, errors) = parse_source(source);
+        assert_no_errors(&errors);
+
+        let lambda_param = root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::LAMBDA_EXPR)
+            .and_then(|lambda| {
+                lambda
+                    .descendants()
+                    .find(|n| n.kind() == SyntaxKind::PARAMETER)
+            })
+            .expect("expected lambda PARAMETER node");
+        assert!(
+            lambda_param.children_with_tokens().any(
+                |it| matches!(it, rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::EQUALS)
+            ),
+            "expected lambda parameter default equals token"
+        );
+    }
+
+    #[test]
+    fn function_type_parameter_default_reports_error_and_recovers() {
+        let source = r#"
+type Searcher = (query: string = "cats", limit?: int) -> int
+"#;
+        let (root, errors) = parse_source(source);
+
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                ParseError::InvalidSyntax { message, .. }
+                    if message == "default expressions are not allowed in function types"
+            )),
+            "expected function type default diagnostic, got: {errors:#?}"
+        );
+        assert!(
+            root.descendants()
+                .any(|n| n.kind() == SyntaxKind::TYPE_ALIAS_DEF),
+            "expected parser to recover through the type alias"
+        );
+        assert_eq!(
+            root.descendants()
+                .filter(|n| n.kind() == SyntaxKind::FUNCTION_TYPE_PARAM)
+                .count(),
+            2,
+            "expected parser to recover and keep both function type params"
+        );
+    }
+
+    #[test]
     fn named_call_arguments_parse_as_call_args() {
         let source = r#"
 function Demo() -> int {

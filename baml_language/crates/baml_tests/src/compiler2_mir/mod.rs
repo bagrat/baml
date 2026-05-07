@@ -8,7 +8,6 @@ use std::fmt::Write;
 use baml_compiler2_hir::{file_item_tree, loc::FunctionLoc};
 use baml_compiler2_mir::{OptLevel, lower_function, pretty::display_function};
 use baml_project::ProjectDatabase;
-use insta::{assert_snapshot, with_settings};
 
 const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots/compiler2_mir");
 
@@ -34,9 +33,7 @@ fn render_mir(db: &ProjectDatabase, file: baml_base::SourceFile) -> String {
 
 macro_rules! mir_snapshot {
     ($name:expr, $output:expr) => {
-        with_settings!({ snapshot_path => SNAPSHOT_PATH, omit_expression => true }, {
-            assert_snapshot!($name, $output);
-        });
+        assert_compiler2_snapshot!(SNAPSHOT_PATH, $name, $output);
     };
 }
 

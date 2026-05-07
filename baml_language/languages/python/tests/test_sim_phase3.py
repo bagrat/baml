@@ -83,6 +83,7 @@ async def test_generated_client_defaulted_params_async():
     assert await default_score_async("cats", filter=None) == 10
     assert await default_score_async("cats", max_results=UNSET, filter="recent") == 110
     assert await mutate_default_async() == 1
+    assert await mutate_default_async() == 1
 
 
 def test_factory_roundtrip_sync():

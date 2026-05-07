@@ -1560,21 +1560,42 @@ impl LoweringContext {
             .find(|n| n.kind() == SyntaxKind::CALL_ARGS)
             .map(|args_node| self.lower_call_args_node(&args_node))
             .unwrap_or_default();
-        let label_spans: Vec<_> = lowered_args.iter().map(|(_, span)| *span).collect();
-        let args: Vec<_> = lowered_args.into_iter().map(|(arg, _)| arg).collect();
+        let (args, label_spans) = Self::finalize_call_args(lowered_args);
 
         let id = self.alloc_expr(Expr::Call { callee, args }, node.text_range());
-        for (idx, label_span) in label_spans.into_iter().enumerate() {
-            if let Some(label_span) = label_span {
-                self.source_map
-                    .call_arg_label_spans
-                    .insert((id, idx), label_span);
-            }
-        }
+        self.record_call_arg_label_spans(id, label_spans);
         if self.needs_chain_wrap.remove(&callee) {
             self.needs_chain_wrap.insert(id);
         }
         id
+    }
+
+    fn finalize_call_args(
+        lowered_args: Vec<(CallArg, Option<TextRange>)>,
+    ) -> (Vec<CallArg>, Vec<Option<TextRange>>) {
+        let mut args = Vec::with_capacity(lowered_args.len());
+        let mut label_spans = Vec::with_capacity(lowered_args.len());
+
+        for (arg, label_span) in lowered_args {
+            args.push(arg);
+            label_spans.push(label_span);
+        }
+
+        (args, label_spans)
+    }
+
+    fn record_call_arg_label_spans(
+        &mut self,
+        call_id: ExprId,
+        label_spans: Vec<Option<TextRange>>,
+    ) {
+        for (idx, label_span) in label_spans.into_iter().enumerate() {
+            if let Some(label_span) = label_span {
+                self.source_map
+                    .call_arg_label_spans
+                    .insert((call_id, idx), label_span);
+            }
+        }
     }
 
     fn lower_call_args_node(
@@ -1597,11 +1618,25 @@ impl LoweringContext {
         let expr = if let Some(expr_node) = cst_arg.expr_syntax() {
             self.lower_expr(&expr_node)
         } else {
+            let expr_search_start = label_token.as_ref().map(|label_token| {
+                node.children_with_tokens()
+                    .filter_map(rowan::NodeOrToken::into_token)
+                    .filter(|token| !token.kind().is_trivia())
+                    .filter(|token| token.text_range().start() >= label_token.text_range().end())
+                    .find(|token| token.kind() == SyntaxKind::EQUALS)
+                    .map_or(label_token.text_range().end(), |token| {
+                        token.text_range().end()
+                    })
+            });
             let expr_token = node
                 .children_with_tokens()
                 .filter_map(rowan::NodeOrToken::into_token)
                 .filter(|token| !token.kind().is_trivia())
-                .skip(if label.is_some() { 2 } else { 0 })
+                .filter(|token| {
+                    expr_search_start
+                        .map(|start| token.text_range().start() >= start)
+                        .unwrap_or(true)
+                })
                 .find(|token| token.kind() != SyntaxKind::COMMA)?;
             self.alloc_expr(
                 lower_bare_token_expr(expr_token.kind(), expr_token.text()),
@@ -1876,17 +1911,10 @@ impl LoweringContext {
             .find(|n| n.kind() == SyntaxKind::CALL_ARGS)
             .map(|args_node| self.lower_call_args_node(&args_node))
             .unwrap_or_default();
-        let label_spans: Vec<_> = lowered_args.iter().map(|(_, span)| *span).collect();
-        let args: Vec<_> = lowered_args.into_iter().map(|(arg, _)| arg).collect();
+        let (args, label_spans) = Self::finalize_call_args(lowered_args);
 
         let id = self.alloc_expr(Expr::OptionalCall { callee, args }, node.text_range());
-        for (idx, label_span) in label_spans.into_iter().enumerate() {
-            if let Some(label_span) = label_span {
-                self.source_map
-                    .call_arg_label_spans
-                    .insert((id, idx), label_span);
-            }
-        }
+        self.record_call_arg_label_spans(id, label_spans);
         self.needs_chain_wrap.remove(&callee);
         self.needs_chain_wrap.insert(id);
         id

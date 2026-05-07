@@ -1039,7 +1039,7 @@ impl From<&Future> for FutureType {
 
 #[cfg(test)]
 mod tests {
-    use super::format_float;
+    use super::{ConstValue, Type, Value, format_float};
 
     #[test]
     fn test_format_float() {
@@ -1059,5 +1059,17 @@ mod tests {
         assert_eq!(format_float(f64::INFINITY), "Infinity");
         assert_eq!(format_float(f64::NEG_INFINITY), "-Infinity");
         assert_eq!(format_float(f64::NAN), "NaN");
+    }
+
+    #[test]
+    fn omitted_arg_roundtrip_stays_in_sync() {
+        let value = ConstValue::OmittedArg.to_value(|_| unreachable!("no object expected"));
+
+        assert_eq!(value, Value::OmittedArg);
+        assert_eq!(
+            Type::of(&value, |_| unreachable!("omitted arg is not an object")),
+            Type::OmittedArg
+        );
+        assert_eq!(value.to_string(), "<omitted>");
     }
 }
