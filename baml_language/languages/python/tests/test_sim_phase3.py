@@ -80,10 +80,16 @@ async def test_generated_client_defaulted_params_async():
 
     assert await default_score_async("cats") == 10
     assert await default_score_async("cats", max_results=5) == 5
+    assert await default_score_async(query="cats", filter="recent") == 110
     assert await default_score_async("cats", filter=None) == 10
     assert await default_score_async("cats", max_results=UNSET, filter="recent") == 110
+
+    with pytest.raises(TypeError):
+        await default_score_async("cats", 5)
+
     assert await mutate_default_async() == 1
     assert await mutate_default_async() == 1
+    assert await mutate_default_async(items=[1, 2]) == 3
 
 
 def test_factory_roundtrip_sync():

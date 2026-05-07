@@ -53,6 +53,13 @@ fn lower_codegen_default(
         ast::Expr::Map { entries } if entries.is_empty() => Some(
             cg::FunctionArgumentDefault::Literal(cg::DefaultLiteral::EmptyMap),
         ),
+        // Only empty array/map defaults become structured
+        // cg::FunctionArgumentDefault::Literal values
+        // (cg::DefaultLiteral::EmptyList / cg::DefaultLiteral::EmptyMap).
+        // Non-empty array/map AST literals intentionally fall through here and
+        // are emitted via defaults.exprs.display_expr(DEFAULT_REF_EXPR) (here,
+        // default_ref.expr.0), because downstream backends treat non-empty
+        // literal defaults as opaque source expressions.
         _ => Some(cg::FunctionArgumentDefault::Expression {
             source: Some(defaults.exprs.display_expr(default_ref.expr.0)),
         }),
@@ -773,55 +780,65 @@ mod tests {
 
     #[test]
     fn test_function_defaults_populate_codegen_metadata() {
-        let root = Path::new("/tmp/bep033_codegen_defaults");
-        let mut db = ProjectDatabase::new();
-        db.set_project_root(root);
-        db.add_or_update_file(
-            root.join("main.baml").as_path(),
-            r##"
-function default_filter() -> string { "none" }
+        let function = LocalItemId::<FunctionMarker>::new(1, 0);
+        let mut defaults = ast::FunctionDefaults::empty();
 
-function Search(
-  query: string,
-  max_results: int = 10,
-  filter: string = default_filter(),
-  tags: string[] = [],
-  fallback: string? = null
-) -> string {
-  client "openai/gpt-4o"
-  prompt #"Search for {{query}}"#
-}
-"##,
+        fn alloc_default(
+            defaults: &mut ast::FunctionDefaults,
+            function: LocalItemId<FunctionMarker>,
+            expr: ast::Expr,
+        ) -> baml_compiler2_hir::item_tree::DefaultExprRef {
+            let expr = ast::DefaultExprId(defaults.exprs.exprs.alloc(expr));
+            baml_compiler2_hir::item_tree::DefaultExprRef { function, expr }
+        }
+
+        let literal_int = alloc_default(
+            &mut defaults,
+            function,
+            ast::Expr::Literal(ast::Literal::Int(10)),
         );
+        let callee = defaults
+            .exprs
+            .exprs
+            .alloc(ast::Expr::Path(vec![Name::new("default_filter")]));
+        let expression = alloc_default(
+            &mut defaults,
+            function,
+            ast::Expr::Call {
+                callee,
+                args: Vec::new(),
+            },
+        );
+        let empty_list = alloc_default(
+            &mut defaults,
+            function,
+            ast::Expr::Array {
+                elements: Vec::new(),
+            },
+        );
+        let nullable_null = alloc_default(&mut defaults, function, ast::Expr::Null);
 
-        let pool = build_symbol_pool(&db);
-        let key = pool
-            .keys()
-            .find(|k| k.name.as_str() == "Search")
-            .expect("Search function missing from pool");
-        let Some(cg::Symbol::Function(function)) = pool.get(key) else {
-            panic!("Search must be a Function");
-        };
-
-        assert_eq!(function.arguments[0].default, None);
+        assert_eq!(lower_codegen_default(None, &defaults), None);
         assert_eq!(
-            function.arguments[1].default,
+            lower_codegen_default(Some(&literal_int), &defaults),
             Some(cg::FunctionArgumentDefault::Literal(
-                cg::DefaultLiteral::Scalar(baml_db::Literal::Int(10))
+                cg::DefaultLiteral::Scalar(ast::Literal::Int(10))
             ))
         );
-        assert!(matches!(
-            function.arguments[2].default,
-            Some(cg::FunctionArgumentDefault::Expression { .. })
-        ));
         assert_eq!(
-            function.arguments[3].default,
+            lower_codegen_default(Some(&expression), &defaults),
+            Some(cg::FunctionArgumentDefault::Expression {
+                source: Some("default_filter()".to_string())
+            })
+        );
+        assert_eq!(
+            lower_codegen_default(Some(&empty_list), &defaults),
             Some(cg::FunctionArgumentDefault::Literal(
                 cg::DefaultLiteral::EmptyList
             ))
         );
         assert_eq!(
-            function.arguments[4].default,
+            lower_codegen_default(Some(&nullable_null), &defaults),
             Some(cg::FunctionArgumentDefault::Null)
         );
     }

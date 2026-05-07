@@ -27,6 +27,24 @@ fn hir2_type_expr_to_string(ty: &baml_compiler2_ast::TypeExpr) -> String {
     ty.to_string()
 }
 
+fn hir2_signature_param_to_string(
+    param: &baml_compiler2_hir::signature::SignatureParam,
+    defaults: &baml_compiler2_ast::FunctionDefaults,
+) -> String {
+    let default = param
+        .default
+        .as_ref()
+        .map(|default| format!(" = {}", defaults.exprs.display_expr(default.expr.0)))
+        .unwrap_or_default();
+
+    format!(
+        "{}: {}{}",
+        param.name,
+        hir2_type_expr_to_string(&param.ty),
+        default
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CompilerPhase {
     Lexer,
@@ -2172,11 +2190,7 @@ impl CompilerRunner {
                                 .params
                                 .iter()
                                 .map(|param| {
-                                    format!(
-                                        "{}: {}",
-                                        param.name,
-                                        hir2_type_expr_to_string(&param.ty)
-                                    )
+                                    hir2_signature_param_to_string(param, &func_data.defaults)
                                 })
                                 .collect();
                             let ret = sig
@@ -2750,9 +2764,7 @@ impl CompilerRunner {
                     let params: Vec<String> = sig
                         .params
                         .iter()
-                        .map(|param| {
-                            format!("{}: {}", param.name, hir2_type_expr_to_string(&param.ty))
-                        })
+                        .map(|param| hir2_signature_param_to_string(param, &f.defaults))
                         .collect();
                     let ret = sig
                         .return_type

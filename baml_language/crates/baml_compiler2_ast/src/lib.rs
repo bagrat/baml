@@ -396,6 +396,48 @@ function Broken(: int = 1, value: int = 2) -> int {
     }
 
     #[test]
+    fn ast_default_indices_skip_missing_name_slots() {
+        let source = r#"
+function Broken(: int, b: string = "x") -> string {
+  b
+}
+"#;
+        let root = {
+            let tokens = lex_lossless(source, FileId::new(0));
+            let (green, _errors) = parse_file(&tokens);
+            SyntaxNode::new_root(green)
+        };
+        let (items, diags) = lower_file(&root);
+        let function = first_function(items);
+
+        assert!(
+            diags
+                .iter()
+                .any(|diag| matches!(diag, crate::LoweringDiagnostic::MissingParamName { .. })),
+            "lower_param should report the recovered missing name"
+        );
+        assert_eq!(
+            function.params.len(),
+            1,
+            "lower_params_with_defaults should filter out the missing-name slot"
+        );
+        assert_eq!(function.params[0].name.as_str(), "b");
+        assert_eq!(
+            function.defaults.exprs.exprs.len(),
+            1,
+            "lower_expr_body::lower_default_expr_nodes should only lower b's default"
+        );
+
+        let default_id = function.params[0]
+            .default
+            .expect("expected b's default to use the lowered params index");
+        assert_eq!(
+            function.defaults.expr(default_id),
+            &Expr::Literal(crate::ast::Literal::String("x".to_string()))
+        );
+    }
+
+    #[test]
     fn ast_lowers_method_block_attributes() {
         let source = r#"
 class Response {
