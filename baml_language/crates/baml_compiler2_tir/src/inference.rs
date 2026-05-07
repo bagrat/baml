@@ -172,7 +172,7 @@ pub struct DefaultParameterInference<'db> {
     pub(crate) function_coercions: FxHashMap<ExprId, FunctionCoercion>,
 }
 
-impl<'db> DefaultParameterInference<'db> {
+impl DefaultParameterInference<'_> {
     pub(crate) fn empty() -> Self {
         Self {
             expressions: FxHashMap::default(),

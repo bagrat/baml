@@ -1248,8 +1248,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         let saved_call_plans = std::mem::take(&mut self.call_plans);
         let saved_function_coercions = std::mem::take(&mut self.function_coercions);
         let saved_lambda_effective_throws = std::mem::take(&mut self.lambda_effective_throws);
-        let saved_body_source_map =
-            std::mem::replace(&mut self.body_source_map, Some(defaults.source_map.clone()));
+        let saved_body_source_map = self.body_source_map.replace(defaults.source_map.clone());
         let saved_locals = self.locals.clone();
         let saved_declared_types = self.declared_types.clone();
         let saved_let_binding_patterns = self.let_binding_patterns.clone();

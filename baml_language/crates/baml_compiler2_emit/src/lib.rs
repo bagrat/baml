@@ -1588,7 +1588,7 @@ mod tests {
             name: baml_base::Name::new(name),
             type_expr: None,
             default,
-            span: Default::default(),
+            span: baml_base::Span::fake().range,
         };
         let func_data = baml_compiler2_hir::item_tree::Function {
             name: baml_base::Name::new("f"),
@@ -1604,7 +1604,7 @@ mod tests {
             body: None,
             declarative_meta: None,
             origin: ast::FunctionOrigin::UserDefined,
-            span: Default::default(),
+            span: baml_base::Span::fake().range,
         };
         let cache = ResolvedAliases {
             aliases: HashMap::new(),

@@ -113,7 +113,9 @@ impl Bex for BexEngine {
             .into_iter()
             .map(|(name, ty, has_default)| {
                 if let Some(value) = args.remove(name) {
-                    Ok(BexCallArg::Provided(coerce_arg_to_declared_type(value, ty)))
+                    Ok(BexCallArg::Provided(Box::new(coerce_arg_to_declared_type(
+                        value, ty,
+                    ))))
                 } else if has_default {
                     Ok(BexCallArg::OmittedDefault)
                 } else {

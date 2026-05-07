@@ -153,7 +153,7 @@ fn resolve_args(
         .enumerate()
         .map(|(idx, param_name)| {
             if let Some(value) = args.get(param_name.as_str()).cloned() {
-                BexCallArg::Provided(value)
+                BexCallArg::Provided(Box::new(value))
             } else if function
                 .param_has_default
                 .get(idx)

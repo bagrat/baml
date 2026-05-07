@@ -1503,8 +1503,7 @@ impl LoweringContext<'_> {
         dest: Place,
     ) {
         let saved_body = std::mem::replace(&mut self.body, defaults.exprs.clone());
-        let saved_source_map =
-            std::mem::replace(&mut self.source_map, Some(defaults.source_map.clone()));
+        let saved_source_map = self.source_map.replace(defaults.source_map.clone());
         let saved_metadata_scope = self.current_metadata_scope;
         self.current_metadata_scope = MetadataScope::ParameterDefault(self.current_scope);
         self.lower_expr(expr_id, dest);
@@ -1564,7 +1563,7 @@ impl LoweringContext<'_> {
     fn lower_optional_function_adapter(
         &mut self,
         expr_id: AstExprId,
-        coercion: baml_compiler2_tir::inference::FunctionCoercion,
+        coercion: &baml_compiler2_tir::inference::FunctionCoercion,
         dest: Place,
     ) {
         let original_ty = self.expr_ty(expr_id);
@@ -1996,7 +1995,7 @@ impl LoweringContext<'_> {
             .get(&self.expr_metadata_key(expr_id))
             .cloned()
         {
-            self.lower_optional_function_adapter(expr_id, coercion, dest);
+            self.lower_optional_function_adapter(expr_id, &coercion, dest);
         } else {
             self.lower_expr_without_function_coercion(expr_id, dest);
         }

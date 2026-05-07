@@ -360,11 +360,11 @@ function Search(query: string, max_results: int = 10) -> int {
         };
 
         assert_eq!(
-            args[0].label.as_ref().map(|name| name.as_str()),
+            args[0].label.as_ref().map(smol_str::SmolStr::as_str),
             Some("query")
         );
         assert_eq!(
-            args[1].label.as_ref().map(|name| name.as_str()),
+            args[1].label.as_ref().map(smol_str::SmolStr::as_str),
             Some("max_results")
         );
     }

@@ -1613,7 +1613,7 @@ impl LoweringContext {
         let cst_arg = baml_compiler_syntax::ast::CallArg::cast(node.clone())?;
         let label_token = cst_arg.label();
         let label = label_token.as_ref().map(|token| Name::new(token.text()));
-        let label_span = label_token.as_ref().map(|token| token.text_range());
+        let label_span = label_token.as_ref().map(rowan::SyntaxToken::text_range);
 
         let expr = if let Some(expr_node) = cst_arg.expr_syntax() {
             self.lower_expr(&expr_node)

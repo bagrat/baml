@@ -118,7 +118,7 @@ pub struct UserFunctionInfo {
 /// surface.
 #[derive(Debug, Clone)]
 pub enum BexCallArg {
-    Provided(BexExternalValue),
+    Provided(Box<BexExternalValue>),
     OmittedDefault,
 }
 
@@ -839,7 +839,10 @@ impl BexEngine {
         }: FunctionCallContext,
         copy_objects: bool,
     ) -> Result<BexExternalValue, EngineError> {
-        let args = args.into_iter().map(BexCallArg::Provided).collect();
+        let args = args
+            .into_iter()
+            .map(|arg| BexCallArg::Provided(Box::new(arg)))
+            .collect();
         self.call_function_bound_args(
             function_name,
             args,
@@ -899,7 +902,7 @@ impl BexEngine {
         let args_snapshot = args
             .iter()
             .filter_map(|arg| match arg {
-                BexCallArg::Provided(value) => Some(value.clone()),
+                BexCallArg::Provided(value) => Some(value.as_ref().clone()),
                 BexCallArg::OmittedDefault => None,
             })
             .collect();
@@ -907,7 +910,7 @@ impl BexEngine {
         let vm_args: Vec<Value> = args
             .into_iter()
             .map(|arg| match arg {
-                BexCallArg::Provided(arg) => self.convert_external_to_vm_value(&mut vm, arg),
+                BexCallArg::Provided(arg) => self.convert_external_to_vm_value(&mut vm, *arg),
                 BexCallArg::OmittedDefault => Value::OmittedArg,
             })
             .collect();

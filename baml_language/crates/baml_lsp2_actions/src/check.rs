@@ -262,7 +262,7 @@ pub fn check_file(db: &dyn Db, file: SourceFile) -> Vec<Diagnostic> {
             param_types.push((param.name.clone(), param_ty));
         }
 
-        if let Some(scope_id) = function_scope_id(&index, func_data) {
+        if let Some(scope_id) = function_scope_id(index, func_data) {
             let context = baml_compiler2_tir::infer_context::InferContext::new(db, scope_id);
             let mut builder = baml_compiler2_tir::builder::TypeInferenceBuilder::new(
                 context,

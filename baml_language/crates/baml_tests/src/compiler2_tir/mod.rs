@@ -28,9 +28,9 @@ pub(crate) mod support {
         CatchClauseKind, DefaultExprId, Expr, ExprBody, ExprId, FunctionDefaults, Literal, PatId,
         Stmt, StmtId,
     };
-    use baml_compiler2_hir::item_tree::DefaultExprRef;
     use baml_compiler2_hir::{
-        body::FunctionBody, contributions::Definition, loc::FunctionLoc, scope::ScopeKind,
+        body::FunctionBody, contributions::Definition, item_tree::DefaultExprRef, loc::FunctionLoc,
+        scope::ScopeKind,
     };
     use baml_compiler2_tir::{
         inference::{

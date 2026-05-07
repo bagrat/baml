@@ -281,7 +281,7 @@ fn build_ordered_args(
         .into_iter()
         .map(|(name, _ty, has_default)| {
             if let Some(value) = test_case.args.get(name) {
-                Ok(BexCallArg::Provided(test_arg_to_external(value)))
+                Ok(BexCallArg::Provided(Box::new(test_arg_to_external(value))))
             } else if has_default {
                 Ok(BexCallArg::OmittedDefault)
             } else {
