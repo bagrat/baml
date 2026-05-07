@@ -1190,7 +1190,7 @@ impl AwsClient {
                         Ok(bedrock::types::ContentBlock::Document(
                             bedrock::types::DocumentBlock::builder()
                                 .set_format(Some(bedrock::types::DocumentFormat::Pdf))
-                                .set_name(Some("document".to_string())) // Default name for URL-based Pdfs
+                                .set_name(Some(format!("doc_{}", Uuid::new_v4().simple())))
                                 .set_source(Some(bedrock::types::DocumentSource::Bytes(Blob::new(
                                     url_media.url.as_bytes().to_vec(),
                                 ))))
@@ -1206,7 +1206,7 @@ impl AwsClient {
                         Ok(bedrock::types::ContentBlock::Document(
                             bedrock::types::DocumentBlock::builder()
                                 .set_format(Some(bedrock::types::DocumentFormat::Pdf))
-                                .set_name(Some("document".to_string())) // Default name for Base64 Pdfs
+                                .set_name(Some(format!("doc_{}", Uuid::new_v4().simple())))
                                 .set_source(Some(bedrock::types::DocumentSource::Bytes(Blob::new(
                                     aws_smithy_types::base64::decode(b64_media.base64.clone())?,
                                 ))))
