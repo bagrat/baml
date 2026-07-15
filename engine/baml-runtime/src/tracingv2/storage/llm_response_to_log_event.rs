@@ -26,6 +26,9 @@ pub fn make_trace_event_for_response(
                 output_tokens: llmcomplete_response.metadata.output_tokens,
                 total_tokens: llmcomplete_response.metadata.total_tokens,
                 cached_input_tokens: llmcomplete_response.metadata.cached_input_tokens,
+                cache_creation_input_tokens: llmcomplete_response
+                    .metadata
+                    .cache_creation_input_tokens,
             },
             llmcomplete_response.content.clone(),
             client_stack,

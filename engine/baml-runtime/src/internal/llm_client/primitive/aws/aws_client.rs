@@ -1025,6 +1025,7 @@ impl WithStreamChat for AwsClient {
                         output_tokens: None,
                         total_tokens: None,
                         cached_input_tokens: None,
+                        cache_creation_input_tokens: None,
                     },
                 }),
                 response,
@@ -1092,6 +1093,8 @@ impl WithStreamChat for AwsClient {
                                             Some((usage.total_tokens()) as u64);
                                         new_state.metadata.cached_input_tokens =
                                             usage.cache_read_input_tokens().map(|v| v as u64);
+                                        new_state.metadata.cache_creation_input_tokens =
+                                            usage.cache_write_input_tokens().map(|v| v as u64);
                                     }
                                 }
                                 _ => {
@@ -1482,6 +1485,10 @@ impl WithChat for AwsClient {
                         .usage
                         .as_ref()
                         .and_then(|i| i.cache_read_input_tokens().map(|v| v as u64)),
+                    cache_creation_input_tokens: response
+                        .usage
+                        .as_ref()
+                        .and_then(|i| i.cache_write_input_tokens().map(|v| v as u64)),
                 },
             }),
             Err(e) => LLMResponse::LLMFailure(LLMErrorResponse {

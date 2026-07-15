@@ -103,6 +103,7 @@ pub fn parse_vertex_response<C: WithClient + RequestBuilder>(
             output_tokens: usage_metadata.candidates_token_count,
             total_tokens: usage_metadata.total_token_count,
             cached_input_tokens: usage_metadata.cached_content_token_count,
+            cache_creation_input_tokens: None,
         },
     })
 }
@@ -281,6 +282,7 @@ mod tests {
                 output_tokens: Some(35),
                 total_tokens: Some(114),
                 cached_input_tokens: None,
+                cache_creation_input_tokens: None,
             },
         };
 

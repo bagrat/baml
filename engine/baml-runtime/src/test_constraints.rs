@@ -337,6 +337,7 @@ mod tests {
                 output_tokens: None,
                 total_tokens: None,
                 cached_input_tokens: None,
+                cache_creation_input_tokens: None,
             },
         }
     }

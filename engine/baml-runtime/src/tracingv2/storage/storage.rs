@@ -227,6 +227,9 @@ fn build_function_log(
                         input_tokens: usage_info.input_tokens.map(|t| t as i64),
                         output_tokens: usage_info.output_tokens.map(|t| t as i64),
                         cached_input_tokens: usage_info.cached_input_tokens.map(|t| t as i64),
+                        cache_creation_input_tokens: usage_info
+                            .cache_creation_input_tokens
+                            .map(|t| t as i64),
                     });
                 }
 
@@ -326,6 +329,15 @@ fn build_function_log(
                 (Some(i), None) => Some(i),
                 (None, Some(j)) => Some(j),
             };
+        usage.cache_creation_input_tokens = match (
+            usage.cache_creation_input_tokens,
+            local_usage.cache_creation_input_tokens,
+        ) {
+            (Some(i), Some(j)) => Some(i + j),
+            (None, None) => None,
+            (Some(i), None) => Some(i),
+            (None, Some(j)) => Some(j),
+        };
 
         let is_success = call_acc
             .llm_response
@@ -624,6 +636,7 @@ pub struct Usage {
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub cached_input_tokens: Option<i64>,
+    pub cache_creation_input_tokens: Option<i64>,
 }
 
 #[derive(Debug, Default, Clone, Hash, Eq, PartialEq, Serialize)]
@@ -787,6 +800,15 @@ impl Collector {
                     (Some(a), None) => Some(a),
                     (None, None) => None,
                 };
+            total_usage.cache_creation_input_tokens = match (
+                total_usage.cache_creation_input_tokens,
+                usage.cache_creation_input_tokens,
+            ) {
+                (Some(a), Some(b)) => Some(a + b),
+                (None, Some(b)) => Some(b),
+                (Some(a), None) => Some(a),
+                (None, None) => None,
+            };
         }
         total_usage
     }
@@ -1375,6 +1397,7 @@ mod tests {
                     output_tokens: Some(2),
                     total_tokens: Some(3),
                     cached_input_tokens: Some(0),
+                    cache_creation_input_tokens: Some(0),
                 },
                 "ok".into(),
                 vec![],
@@ -1446,6 +1469,7 @@ mod tests {
                     output_tokens: Some(2),
                     total_tokens: Some(3),
                     cached_input_tokens: Some(0),
+                    cache_creation_input_tokens: Some(0),
                 },
                 "ok".into(),
                 vec![],
@@ -1543,6 +1567,7 @@ mod tests {
                             output_tokens: Some(8),
                             total_tokens: Some(20),
                             cached_input_tokens: Some(0),
+                            cache_creation_input_tokens: Some(0),
                         }),
                         raw_text_output: Some("Hello back".into()),
                         error_message: None,
@@ -1573,6 +1598,7 @@ mod tests {
                             output_tokens: Some(30),
                             total_tokens: Some(40),
                             cached_input_tokens: Some(0),
+                            cache_creation_input_tokens: Some(0),
                         }),
                         raw_text_output: Some("Super long response".into()),
                         error_message: None,

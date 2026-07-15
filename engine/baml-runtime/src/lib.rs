@@ -1274,6 +1274,7 @@ impl BamlRuntime {
                                 output_tokens: None,
                                 total_tokens: None,
                                 cached_input_tokens: None,
+                                cache_creation_input_tokens: None,
                             },
                         },
                         constraints,
@@ -1377,6 +1378,7 @@ impl BamlRuntime {
                 output_tokens: Some(50),
                 total_tokens: Some(100),
                 cached_input_tokens: None,
+                cache_creation_input_tokens: None,
             },
         })
     }

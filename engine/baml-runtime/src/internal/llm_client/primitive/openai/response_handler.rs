@@ -101,6 +101,7 @@ pub fn parse_openai_response<C: WithClient + RequestBuilder>(
                     .and_then(|details| details.get("cached_tokens"))
                     .and_then(|cached| cached.as_u64())
             }),
+            cache_creation_input_tokens: None,
         },
     })
 }
@@ -243,6 +244,7 @@ mod tests {
                 output_tokens: Some(71),
                 total_tokens: Some(199),
                 cached_input_tokens: Some(0),
+                cache_creation_input_tokens: None,
             },
         };
 
@@ -350,6 +352,7 @@ pub fn parse_openai_responses_response<C: WithClient + RequestBuilder>(
                     .and_then(|details| details.get("cached_tokens"))
                     .and_then(|cached| cached.as_u64())
             }),
+            cache_creation_input_tokens: None,
         },
     })
 }
@@ -553,6 +556,7 @@ mod responses_tests {
                 output_tokens: Some(87),
                 total_tokens: Some(123),
                 cached_input_tokens: Some(0),
+                cache_creation_input_tokens: None,
             },
         };
 
@@ -854,6 +858,7 @@ mod responses_tests {
                 output_tokens: Some(100),
                 total_tokens: Some(580),
                 cached_input_tokens: Some(0),
+                cache_creation_input_tokens: None,
             },
         };
 
@@ -976,6 +981,7 @@ mod responses_tests {
                 output_tokens: Some(100),
                 total_tokens: Some(580),
                 cached_input_tokens: Some(0),
+                cache_creation_input_tokens: None,
             },
         };
 

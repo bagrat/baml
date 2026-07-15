@@ -93,6 +93,7 @@ pub fn parse_anthropic_response<C: WithClient + RequestBuilder>(
             output_tokens: Some(response.usage.output_tokens),
             total_tokens: Some(response.usage.input_tokens + response.usage.output_tokens),
             cached_input_tokens: response.usage.cache_read_input_tokens,
+            cache_creation_input_tokens: response.usage.cache_creation_input_tokens,
         },
     })
 }
@@ -142,6 +143,7 @@ pub fn scan_anthropic_response_stream(
             inner.output_tokens = Some(body.usage.output_tokens);
             inner.total_tokens = Some(body.usage.input_tokens + body.usage.output_tokens);
             inner.cached_input_tokens = body.usage.cache_read_input_tokens;
+            inner.cache_creation_input_tokens = body.usage.cache_creation_input_tokens;
         }
         MessageChunk::ContentBlockDelta(event) => {
             if let super::types::ContentBlockDelta::TextDelta { text } = event.delta {
@@ -162,6 +164,9 @@ pub fn scan_anthropic_response_stream(
             // events often have null for cache tokens (the correct value is in message_start)
             if body.usage.cache_read_input_tokens.is_some() {
                 inner.cached_input_tokens = body.usage.cache_read_input_tokens;
+            }
+            if body.usage.cache_creation_input_tokens.is_some() {
+                inner.cache_creation_input_tokens = body.usage.cache_creation_input_tokens;
             }
         }
         MessageChunk::MessageStop => (),
@@ -230,6 +235,7 @@ mod tests {
                 output_tokens: Some(158),
                 total_tokens: Some(479),
                 cached_input_tokens: Some(0),
+                cache_creation_input_tokens: Some(0),
             },
         };
 

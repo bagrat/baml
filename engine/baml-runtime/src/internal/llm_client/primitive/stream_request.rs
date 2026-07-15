@@ -159,6 +159,7 @@ pub async fn make_stream_request(
                             output_tokens: None,
                             total_tokens: None,
                             cached_input_tokens: None,
+                            cache_creation_input_tokens: None,
                         },
                     }),
                     false, // has_emitted_error - to stop after emitting error

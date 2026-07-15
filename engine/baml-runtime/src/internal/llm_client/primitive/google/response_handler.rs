@@ -101,6 +101,7 @@ pub fn parse_google_response<C: WithClient + RequestBuilder>(
             output_tokens: response.usage_metadata.candidates_token_count,
             total_tokens: response.usage_metadata.total_token_count,
             cached_input_tokens: response.usage_metadata.cached_content_token_count,
+            cache_creation_input_tokens: None,
         },
     })
 }
@@ -339,6 +340,7 @@ mod tests {
                 output_tokens: Some(39),
                 total_tokens: Some(205),
                 cached_input_tokens: None,
+                cache_creation_input_tokens: None,
             },
         };
 
